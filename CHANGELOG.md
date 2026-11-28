@@ -6,6 +6,25 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-11-29
+
+### Security
+
+- The viewer no longer bundles the Tailwind Play CDN script. Its upstream does
+  not offer it under an open-source license, so it could not be redistributed
+  under this package's MIT License. The package and every generated HTML now carry a
+  stylesheet built from the viewer's markup with the Tailwind CSS command-line
+  tool (MIT), and the viewer looks the same. Versions 0.1.0 to 0.3.0 contain the
+  script; use 0.3.1 or later.
+- The viewer no longer turns HTML in a column comment or relationship label
+  into real elements. Mermaid's ER renderer drew those labels as HTML, so a
+  comment such as `<img src=...>` produced an `<img>` that made the browser
+  fetch the URL; labels are now drawn as plain SVG text (`htmlLabels: false`).
+- `--serve` answers 403 to a request whose `Host` header is not `localhost`,
+  `127.0.0.1`, `[::1]` or the `--host` address (any IP address when bound to
+  `0.0.0.0`), so a web page cannot read the schema through DNS rebinding. The
+  response also carries `X-Content-Type-Options: nosniff`.
+
 ### Changed
 
 - Raise the minimum supported Node.js to 22.12 and drop end-of-life Node 20.
@@ -25,25 +44,6 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   in the current directory also fails; only an absent one is skipped.
 - The stylesheet is now built with Tailwind CSS 4 (it was 3.1.8). The viewer looks
   the same; the build no longer depends on packages with an unpatched advisory.
-
-## [0.3.1] - 2026-10-03
-
-### Security
-
-- The viewer no longer bundles the Tailwind Play CDN script. Its upstream does
-  not offer it under an open-source license, so it could not be redistributed
-  under this package's MIT License. The package and every generated HTML now carry a
-  stylesheet built from the viewer's markup with the Tailwind CSS command-line
-  tool (MIT), and the viewer looks the same. Versions 0.1.0 to 0.3.0 contain the
-  script; use 0.3.1 or later.
-- The viewer no longer turns HTML in a column comment or relationship label
-  into real elements. Mermaid's ER renderer drew those labels as HTML, so a
-  comment such as `<img src=...>` produced an `<img>` that made the browser
-  fetch the URL; labels are now drawn as plain SVG text (`htmlLabels: false`).
-- `--serve` answers 403 to a request whose `Host` header is not `localhost`,
-  `127.0.0.1`, `[::1]` or the `--host` address (any IP address when bound to
-  `0.0.0.0`), so a web page cannot read the schema through DNS rebinding. The
-  response also carries `X-Content-Type-Options: nosniff`.
 
 ### Added
 
@@ -104,6 +104,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   Korean, Spanish, French, German, Portuguese, Russian), auto-detected from the
   browser language with a manual selector.
 
+[0.3.1]: https://github.com/koedame/mermaid-erd-cli/releases/tag/v0.3.1
 [0.3.0]: https://github.com/koedame/mermaid-erd-cli/releases/tag/v0.3.0
 [0.2.0]: https://github.com/koedame/mermaid-erd-cli/releases/tag/v0.2.0
 [0.1.0]: https://github.com/koedame/mermaid-erd-cli/releases/tag/v0.1.0
