@@ -174,6 +174,10 @@ npm test           # unit + integration tests (vitest)
 npm run e2e        # headless-browser check of the generated viewer
 ```
 
+## Contributing
+
+Issues and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for how to set up, what a pull request should include, and how contributions are licensed (MIT, no CLA).
+
 ## Acknowledgements
 
 The HTML viewer and the vendored front-end libraries are derived from

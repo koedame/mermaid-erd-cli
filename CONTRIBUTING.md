@@ -81,8 +81,19 @@ with `npm run build && npm run demo`.
 
 ## Pull requests
 
+Pull requests and issues are welcome: bug fixes, support for more databases, and
+improvements to the viewer. For a larger change, open an issue first so the
+direction can be agreed before you write it.
+
 Open PRs against `main`. CI runs the build, tests, and the e2e check across
 Node 22/24.
+
+## Rights in your contribution
+
+A contribution you send in a pull request is licensed under the same
+[MIT License](LICENSE) as the rest of the project; there is no CLA to sign.
+Send only work that is your own, or that is under a license compatible with MIT,
+and say where it comes from when it is not yours.
 
 ## Releasing
 
