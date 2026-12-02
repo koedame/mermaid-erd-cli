@@ -131,6 +131,10 @@ docker build -t mermaid-erd-cli .
 docker run --rm -v "$PWD:/work" mermaid-erd-cli --schema schema.rb
 ```
 
+### 镜像中的开源组件
+
+该镜像基于 Debian 12 distroless（`gcr.io/distroless/nodejs22-debian12`），因此包含不适用本项目 MIT 许可证的 Debian 软件包：glibc（LGPL-2.1+），以及 libstdc++、libgcc、libgomp（GPL-3+，附 GCC Runtime Library Exception）。各软件包的许可证全文位于镜像内的 `/usr/share/doc/<软件包名>/copyright`（Node.js 自身的许可证在 `/nodejs/LICENSE`）。对应的源代码以 Debian 源码包（`glibc`、`gcc-12` 等）的形式提供，可从 <https://sources.debian.org/> 和 <https://snapshot.debian.org/> 获取。具体镜像中各软件包的版本记录在 `/var/lib/dpkg/status.d/`。
+
 ## 选项
 
 | 选项 | 说明 | 默认值 |

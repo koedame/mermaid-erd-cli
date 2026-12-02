@@ -6,6 +6,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Documentation
+
+- The README's Docker section now lists the Debian packages in the image that are
+  under the LGPL/GPL and says where to get their license texts and source.
+
 ## [0.3.1] - 2026-11-29
 
 ### Security
