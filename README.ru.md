@@ -135,6 +135,10 @@ docker build -t mermaid-erd-cli .
 docker run --rm -v "$PWD:/work" mermaid-erd-cli --schema schema.rb
 ```
 
+### Компоненты с открытым исходным кодом в образе
+
+Образ построен на Debian 12 distroless (`gcr.io/distroless/nodejs22-debian12`), поэтому содержит пакеты Debian, на которые не распространяется лицензия MIT этого проекта: glibc (LGPL-2.1+), а также libstdc++, libgcc и libgomp (GPL-3+ с GCC Runtime Library Exception). Полный текст лицензии каждого пакета находится в образе в `/usr/share/doc/<имя пакета>/copyright` (лицензия Node.js — в `/nodejs/LICENSE`). Соответствующий исходный код доступен в виде исходных пакетов Debian (`glibc`, `gcc-12` и других) на <https://sources.debian.org/> и <https://snapshot.debian.org/>. Точные версии пакетов в конкретном образе записаны в `/var/lib/dpkg/status.d/`.
+
 ## Параметры
 
 | Параметр | Описание | По умолчанию |

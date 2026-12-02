@@ -134,6 +134,10 @@ docker build -t mermaid-erd-cli .
 docker run --rm -v "$PWD:/work" mermaid-erd-cli --schema schema.rb
 ```
 
+### 이미지에 포함된 오픈 소스
+
+이 이미지는 Debian 12 distroless(`gcr.io/distroless/nodejs22-debian12`)를 기반으로 하므로, 이 프로젝트의 MIT 라이선스 대상이 아닌 Debian 패키지를 포함합니다. glibc(LGPL-2.1+)와 libstdc++, libgcc, libgomp(GPL-3+ 및 GCC Runtime Library Exception)입니다. 각 패키지의 라이선스 전문은 이미지 안의 `/usr/share/doc/<패키지 이름>/copyright`에 있습니다(Node.js의 라이선스는 `/nodejs/LICENSE`). 해당 소스는 Debian 소스 패키지(`glibc`, `gcc-12` 등)로 <https://sources.debian.org/> 와 <https://snapshot.debian.org/> 에서 받을 수 있습니다. 이미지별 패키지 버전은 `/var/lib/dpkg/status.d/`의 기록으로 확인할 수 있습니다.
+
 ## 옵션
 
 | 옵션 | 설명 | 기본값 |

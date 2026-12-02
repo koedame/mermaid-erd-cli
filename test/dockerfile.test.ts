@@ -19,3 +19,20 @@ describe("Dockerfile runtime stage", () => {
     );
   });
 });
+
+describe("README Docker section", () => {
+  const langs = ["", ".de", ".es", ".fr", ".ja", ".ko", ".pt", ".ru", ".zh"];
+  for (const lang of langs) {
+    const file = `README${lang}.md`;
+    it(`${file} points to the license texts and source of the image's Debian packages`, () => {
+      const readme = readFileSync(join(root, file), "utf8");
+      const docker = readme.slice(readme.indexOf("\n## Docker\n"));
+      expect(docker).toContain("gcr.io/distroless/nodejs22-debian12");
+      expect(docker).toContain("/usr/share/doc/");
+      expect(docker).toContain("/nodejs/LICENSE");
+      expect(docker).toContain("https://sources.debian.org/");
+      expect(docker).toContain("https://snapshot.debian.org/");
+      expect(docker).toContain("/var/lib/dpkg/status.d/");
+    });
+  }
+});
