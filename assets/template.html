@@ -281,7 +281,7 @@
             </div>
           </div>
 
-          <div class="absolute bottom-0 left-1/2 -translate-x-1/2 p-4">
+          <div class="absolute bottom-0 left-1/2 -translate-x-1/2 p-4 flex flex-col items-center">
             <div class="bg-gray-800 text-white text-[10px] px-3 py-1.5 rounded inline-flex items-center space-x-6">
               <div class="inline-flex items-center">
                 <span class="font-medium">{{i18n[language]["controls"]["movement"]}}:</span>
@@ -290,6 +290,13 @@
               <div class="inline-flex items-center">
                 <span class="font-medium">{{i18n[language]["controls"]["zoom"]}}:</span>
                 <span class="ml-1 text-white/60">{{i18n[language]["controls"]["mouse_wheel"]}} / {{i18n[language]["controls"]["pinch"]}}</span>
+              </div>
+            </div>
+            <div class="mt-0.5 bg-gray-800 text-white text-[10px] px-3 py-1.5 rounded inline-flex items-center">
+              <div class="inline-flex items-center" role="group" :aria-label="i18n[language]['controls']['two_finger']">
+                <span class="font-medium">{{i18n[language]["controls"]["two_finger"]}}:</span>
+                <button type="button" class="ml-1 px-2 rounded" :class="scrollMode === 'pan' ? 'bg-white text-gray-900' : 'bg-gray-400 text-gray-900'" :aria-pressed="scrollMode === 'pan'" @click="setScrollMode('pan')">{{i18n[language]["controls"]["movement"]}}</button>
+                <button type="button" class="ml-1 px-2 rounded" :class="scrollMode === 'zoom' ? 'bg-white text-gray-900' : 'bg-gray-400 text-gray-900'" :aria-pressed="scrollMode === 'zoom'" @click="setScrollMode('zoom')">{{i18n[language]["controls"]["zoom"]}}</button>
               </div>
             </div>
           </div>
@@ -379,6 +386,7 @@
           middle_drag: 'Middle Click + Drag',
           mouse_wheel: 'Mouse Wheel',
           pinch: 'Pinch In/Out',
+          two_finger: 'Two-Finger Scroll',
           reset_view: 'Reset View',
         }
       },
@@ -432,6 +440,7 @@
           middle_drag: '中クリック + ドラッグ',
           mouse_wheel: 'マウスホイール',
           pinch: 'ピンチイン/アウト',
+          two_finger: '2本指スクロール',
           reset_view: 'ビューをリセット',
         }
       },
@@ -485,6 +494,7 @@
           middle_drag: '中键 + 拖动',
           mouse_wheel: '鼠标滚轮',
           pinch: '双指缩放',
+          two_finger: '双指滑动',
           reset_view: '重置视图',
         }
       },
@@ -538,6 +548,7 @@
           middle_drag: '가운데 클릭 + 드래그',
           mouse_wheel: '마우스 휠',
           pinch: '핀치 확대/축소',
+          two_finger: '두 손가락 스크롤',
           reset_view: '뷰 초기화',
         }
       },
@@ -591,6 +602,7 @@
           middle_drag: 'Clic central + arrastrar',
           mouse_wheel: 'Rueda del ratón',
           pinch: 'Pellizcar para acercar/alejar',
+          two_finger: 'Desplazar con dos dedos',
           reset_view: 'Restablecer vista',
         }
       },
@@ -644,6 +656,7 @@
           middle_drag: 'Clic du milieu + glisser',
           mouse_wheel: 'Molette de la souris',
           pinch: 'Pincer pour zoomer',
+          two_finger: 'Défilement à deux doigts',
           reset_view: 'Réinitialiser la vue',
         }
       },
@@ -697,6 +710,7 @@
           middle_drag: 'Mittelklick + Ziehen',
           mouse_wheel: 'Mausrad',
           pinch: 'Zwei-Finger-Zoom',
+          two_finger: 'Zwei-Finger-Scrollen',
           reset_view: 'Ansicht zurücksetzen',
         }
       },
@@ -750,6 +764,7 @@
           middle_drag: 'Clique do meio + arrastar',
           mouse_wheel: 'Roda do mouse',
           pinch: 'Pinçar para ampliar/reduzir',
+          two_finger: 'Rolar com dois dedos',
           reset_view: 'Redefinir visualização',
         }
       },
@@ -803,6 +818,7 @@
           middle_drag: 'Средняя кнопка + перетаскивание',
           mouse_wheel: 'Колесо мыши',
           pinch: 'Щипок для масштабирования',
+          two_finger: 'Прокрутка двумя пальцами',
           reset_view: 'Сбросить вид',
         }
       }
@@ -833,15 +849,17 @@
 
         const MIN_SCALE = 0.1
         const MAX_SCALE = 5
-        // Wheel delta in pixels → zoom factor. Exponential keeps each step perceptually uniform
-        // across the whole range, and lets trackpad (small deltas) and mouse-wheel (large deltas)
-        // share the same code path.
-        const WHEEL_ZOOM_SENSITIVITY = 0.0015
+        // A mouse wheel notch scales the diagram by the same factor on every OS and browser
+        // (the wheel delta of one notch differs a lot: 4 px on a Mac, 100 px on Windows, 3 lines
+        // in Firefox, so a factor proportional to the delta made a Mac wheel barely move).
+        const WHEEL_NOTCH_ZOOM = 1 / 0.88
+        // Trackpad pinch arrives as small wheel deltas with ctrlKey set. The scale follows the
+        // distance the fingers moved, so it is proportional to the delta.
+        const PINCH_ZOOM_SENSITIVITY = 0.01
         const BUTTON_ZOOM_FACTOR = 1.2
         const PAN_STEP_PX = 60
-        // Approximate pixels-per-line / pixels-per-page for wheel events that don't report
-        // DOM_DELTA_PIXEL. Firefox defaults to DOM_DELTA_LINE (deltaMode === 1, e.g. ±3 per detent)
-        // — without normalisation, exp(-3 * 0.0015) ≈ 0.9955 produces almost no visible zoom.
+        // Approximate pixels-per-line for wheel events that don't report DOM_DELTA_PIXEL.
+        // Firefox defaults to DOM_DELTA_LINE (deltaMode === 1, e.g. ±3 per detent).
         const WHEEL_LINE_HEIGHT_PX = 16
 
         const scale = Vue.ref(1)
@@ -1019,26 +1037,95 @@
           isDragging.value = false
         }
 
-        // Handle mouse wheel (zoom). Exponential factor derived from wheel delta gives smooth,
-        // device-agnostic zooming and anchors the zoom at the cursor.
+        // Two-finger scroll on a trackpad and a mouse wheel both arrive as `wheel`, so tell them apart
+        // by the shape of the values. Chrome and Safari report a trackpad with wheelDeltaY = -3 * deltaY
+        // and a wheel in steps of 120; Firefox reports a trackpad in pixels and a wheel in lines.
+        // A mouse with smooth scrolling (Magic Mouse, high-resolution wheels) looks exactly like a
+        // trackpad, which is why the two-finger scroll can be switched between moving and zooming.
+        const looksLikeTrackpad = (e) => {
+          const [w, d] = e.wheelDeltaY ? [e.wheelDeltaY, e.deltaY] : [e.wheelDeltaX, e.deltaX]
+          return w ? w === -3 * d : e.deltaMode === 0
+        }
+
+        // How many mouse wheel notches a wheel event stands for.
+        const wheelNotches = (e) => {
+          const d = Math.abs(e.deltaY)
+          const w = Math.abs(e.wheelDeltaY || 0)
+          if (e.deltaMode === 1) return d / 3 // Firefox: 3 lines per notch
+          if (e.deltaMode === 2) return d // page units
+          // Chrome: wheelDeltaY is the notch count × 120 (also on a Mac, before acceleration).
+          if (w && w % 120 === 0 && w !== 3 * d) return w / 120
+          // Safari on a Mac: one notch is 0.1 line × 40 px, and acceleration sends multiples of it.
+          const k = d / 4.000244140625
+          if (k >= 1 && Math.abs(k - Math.round(k)) < 1e-6) return 1
+          return d / 100 // other pixel wheels (a Windows notch is 100 px)
+        }
+
+        const toPixels = (delta, e) => {
+          if (e.deltaMode === 1) return delta * WHEEL_LINE_HEIGHT_PX
+          if (e.deltaMode === 2) return delta * ((viewport.value && viewport.value.clientHeight) || window.innerHeight)
+          return delta
+        }
+
+        // Handle wheel input over the diagram:
+        //  - pinch (trackpad, ctrlKey): zoom by the distance the fingers moved
+        //  - two-finger scroll: move the diagram (or zoom, when switched to zoom)
+        //  - mouse wheel: zoom by a fixed factor per notch
+        // Zoom is anchored at the cursor.
         const handleWheel = (e) => {
           if (!viewport.value || !viewport.value.contains(e.target)) return
-          // Pure horizontal trackpad swipes (deltaY === 0) shouldn't be swallowed — the user is
-          // navigating, not zooming. Returning without preventDefault lets the browser handle it.
+          const trackpad = looksLikeTrackpad(e)
+          if (e.ctrlKey && trackpad) {
+            e.preventDefault()
+            zoomAt(e.clientX, e.clientY, Math.exp(-toPixels(e.deltaY, e) * PINCH_ZOOM_SENSITIVITY))
+            return
+          }
+          if (trackpad && scrollMode.value === 'pan') {
+            e.preventDefault()
+            move(-toPixels(e.deltaX, e), -toPixels(e.deltaY, e))
+            return
+          }
+          // Pure horizontal swipes (deltaY === 0) while two-finger scroll zooms shouldn't be
+          // swallowed — the user is navigating, not zooming.
           if (e.deltaY === 0) return
           e.preventDefault()
-          // Normalise non-pixel deltaMode (Firefox defaults to line mode); otherwise the
-          // exp() factor collapses to ~1.0 and the wheel feels unresponsive. For page mode,
-          // scale against the zoomable area's own height — page-mode events are rare, but
-          // when they fire we want a step proportional to the surface being zoomed, not the
-          // whole document viewport.
-          const pageHeightPx = (viewport.value && viewport.value.clientHeight) || window.innerHeight
-          const pixelDeltaY = e.deltaMode === 1
-            ? e.deltaY * WHEEL_LINE_HEIGHT_PX
-            : e.deltaMode === 2
-              ? e.deltaY * pageHeightPx
-              : e.deltaY
-          zoomAt(e.clientX, e.clientY, Math.exp(-pixelDeltaY * WHEEL_ZOOM_SENSITIVITY))
+          zoomAt(e.clientX, e.clientY, Math.pow(WHEEL_NOTCH_ZOOM, -Math.sign(e.deltaY) * wheelNotches(e)))
+        }
+
+        // Safari on a Mac reports a pinch as gesture* events instead of ctrlKey wheel events; without
+        // stopping them the whole page is zoomed. `scale` is the ratio since the fingers touched down.
+        let lastGestureScale = 1
+        const handleGestureStart = (e) => {
+          if (!viewport.value || !viewport.value.contains(e.target)) return
+          e.preventDefault()
+          lastGestureScale = 1
+        }
+        const handleGestureChange = (e) => {
+          if (!viewport.value || !viewport.value.contains(e.target)) return
+          e.preventDefault()
+          if (!Number.isFinite(e.scale) || e.scale <= 0) return
+          zoomAt(e.clientX, e.clientY, e.scale / lastGestureScale)
+          lastGestureScale = e.scale
+        }
+
+        // What a two-finger scroll does: 'pan' moves the diagram, 'zoom' zooms it. Remembered per
+        // browser, because a smooth-scrolling mouse is indistinguishable from a trackpad.
+        const SCROLL_MODE_KEY = 'mermaid-erd-cli.two-finger-scroll'
+        const readScrollMode = () => {
+          try {
+            return window.localStorage.getItem(SCROLL_MODE_KEY) === 'zoom' ? 'zoom' : 'pan'
+          } catch (_) {
+            return 'pan' // storage blocked
+          }
+        }
+        const scrollMode = Vue.ref(readScrollMode())
+        const setScrollMode = (mode) => {
+          scrollMode.value = mode
+          try {
+            window.localStorage.setItem(SCROLL_MODE_KEY, mode)
+          } catch (_) {
+            // storage blocked: the choice lasts until the page is closed
+          }
         }
 
         const zoomStyle = Vue.computed(() => {
@@ -1486,6 +1573,8 @@
           window.addEventListener('mousemove', handleMouseMove)
           window.addEventListener('mouseup', handleMouseUp)
           window.addEventListener('wheel', handleWheel, { passive: false })
+          window.addEventListener('gesturestart', handleGestureStart, { passive: false })
+          window.addEventListener('gesturechange', handleGestureChange, { passive: false })
           window.addEventListener('touchstart', handleTouchStart, { passive: false })
           window.addEventListener('touchmove', handleTouchMove, { passive: false })
           window.addEventListener('touchend', handleTouchEnd)
@@ -1498,6 +1587,8 @@
           window.removeEventListener('mousemove', handleMouseMove)
           window.removeEventListener('mouseup', handleMouseUp)
           window.removeEventListener('wheel', handleWheel)
+          window.removeEventListener('gesturestart', handleGestureStart)
+          window.removeEventListener('gesturechange', handleGestureChange)
           window.removeEventListener('touchstart', handleTouchStart)
           window.removeEventListener('touchmove', handleTouchMove)
           window.removeEventListener('touchend', handleTouchEnd)
@@ -1546,6 +1637,8 @@
           zoomOut,
           resetView,
           moveUp,
+          scrollMode,
+          setScrollMode,
           moveDown,
           moveLeft,
           moveRight,
