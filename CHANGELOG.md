@@ -6,6 +6,18 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- In the viewer, a two-finger swipe on a trackpad now moves the diagram instead of
+  zooming it. Pinching still zooms (Safari's pinch gesture is handled too), and so
+  does the mouse wheel. Because a mouse with smooth scrolling (such as a Magic
+  Mouse) is indistinguishable from a trackpad, a "Two-Finger Scroll" switch beside
+  the controls hint lets two-finger scrolling zoom instead; the choice is remembered
+  in the browser.
+- One mouse wheel notch now zooms by the same amount on every OS and browser. The
+  zoom used to be proportional to the wheel delta, so a notch on a Mac (a delta of 4)
+  moved the diagram by well under 1%.
+
 ### Documentation
 
 - The README's Docker section now lists the Debian packages in the image that are
