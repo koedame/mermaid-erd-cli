@@ -1,9 +1,9 @@
 #!/usr/bin/env node
-import { constants } from "node:fs";
-import { lstat, mkdir, open } from "node:fs/promises";
+import { type BigIntStats, constants } from "node:fs";
+import { lstat, mkdir, open, stat } from "node:fs/promises";
 import { createServer } from "node:http";
 import { isIP } from "node:net";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { dirname, join, parse as parsePath, resolve, sep } from "node:path";
 import { parseArgs } from "node:util";
 import { buildSchemaData } from "./build.js";
 import { DEFAULT_IGNORE_TABLES, loadIgnoreTables } from "./config.js";
@@ -165,22 +165,7 @@ async function run(options: Options): Promise<void> {
 // outside it is one the caller chose. Windows has no O_NOFOLLOW; Git there
 // checks links out as plain files by default.
 async function writeOutput(outPath: string, content: string): Promise<void> {
-  const below = relative(process.cwd(), dirname(outPath));
-  const outside = below === ".." || below.startsWith(`..${sep}`) || isAbsolute(below);
-  if (below !== "" && !outside) {
-    let dir = process.cwd();
-    for (const part of below.split(sep)) {
-      dir = join(dir, part);
-      const stat = await lstat(dir).catch((err: NodeJS.ErrnoException) => {
-        if (err.code === "ENOENT") return null;
-        throw err;
-      });
-      if (stat === null) break;
-      if (stat.isSymbolicLink()) {
-        throw new Error(`${dir} is a symbolic link; remove it or choose another --out`);
-      }
-    }
-  }
+  await refuseLinksBelowCwd(dirname(outPath));
   await mkdir(dirname(outPath), { recursive: true });
   const flags =
     constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC | (constants.O_NOFOLLOW ?? 0);
@@ -197,6 +182,38 @@ async function writeOutput(outPath: string, content: string): Promise<void> {
     await file.writeFile(content);
   } finally {
     await file.close();
+  }
+}
+
+// Walks the directories of `dir` from the root. The current directory is
+// recognised by device and inode rather than by its spelling, so a path that
+// names it through a link (a shell's $PWD after `cd` through a link, or /tmp on
+// macOS) still counts as under it; every directory after it must not be a link.
+async function refuseLinksBelowCwd(dir: string): Promise<void> {
+  const cwd = await stat(process.cwd(), { bigint: true });
+  const isCwd = (s: BigIntStats) => s.dev === cwd.dev && s.ino === cwd.ino;
+  const missing = (err: NodeJS.ErrnoException) => {
+    if (err.code === "ENOENT" || err.code === "ENOTDIR") return null;
+    throw err;
+  };
+  const { root } = parsePath(dir);
+  let current = root;
+  let below = isCwd(await stat(root, { bigint: true }));
+  for (const part of dir.slice(root.length).split(sep).filter(Boolean)) {
+    current = join(current, part);
+    const entry = await lstat(current, { bigint: true }).catch(missing);
+    if (entry === null) return;
+    if (below) {
+      if (entry.isSymbolicLink()) {
+        throw new Error(`${current} is a symbolic link; remove it or choose another --out`);
+      }
+      continue;
+    }
+    const target = entry.isSymbolicLink()
+      ? await stat(current, { bigint: true }).catch(missing)
+      : entry;
+    if (target === null) return;
+    below = isCwd(target);
   }
 }
 
