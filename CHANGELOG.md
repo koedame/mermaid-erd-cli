@@ -18,6 +18,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   zoom used to be proportional to the wheel delta, so a notch on a Mac (a delta of 4)
   moved the diagram by well under 1%.
 
+### Fixed
+
+- An absolute `--out` that names the current directory by another path (a
+  shell's `$PWD` after `cd` through a symbolic link, or `/tmp` on macOS) is now
+  checked like a relative one: a symbolic link in a directory below the current
+  directory makes the run fail instead of being followed.
+
 ### Documentation
 
 - The README's Docker section now lists the Debian packages in the image that are

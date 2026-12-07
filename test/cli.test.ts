@@ -1,5 +1,5 @@
 import { type ChildProcess, execFile, spawn } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { get } from "node:http";
 import { connect, createServer } from "node:net";
@@ -237,6 +237,39 @@ describe("CLI output", () => {
       expect(await readFile(join(elsewhere, "index.html"), "utf8")).toBe("keep me\n");
     } finally {
       rmSync(work, { recursive: true, force: true });
+      rmSync(elsewhere, { recursive: true, force: true });
+    }
+  });
+
+  it("treats an absolute --out spelled through a link to the current directory as under it", async () => {
+    const base = mkdtempSync(join(tmpdir(), "merd-base-"));
+    const elsewhere = mkdtempSync(join(tmpdir(), "merd-elsewhere-"));
+    try {
+      const work = join(base, "work");
+      mkdirSync(work);
+      // The same directory under another name, as a shell's $PWD is after `cd` through a link
+      // (or /tmp on macOS, which is /private/tmp).
+      symlinkSync(work, join(base, "alias"));
+      writeFileSync(join(elsewhere, "index.html"), "keep me\n");
+      symlinkSync(elsewhere, join(work, "erd"));
+      await expect(
+        run(
+          "node",
+          [
+            "--import",
+            pathToFileURL(tsxLoader).href,
+            cli,
+            "--db",
+            dbPath,
+            "--out",
+            join(base, "alias", "erd", "index.html"),
+          ],
+          { cwd: work },
+        ),
+      ).rejects.toMatchObject({ stderr: expect.stringContaining("is a symbolic link") });
+      expect(await readFile(join(elsewhere, "index.html"), "utf8")).toBe("keep me\n");
+    } finally {
+      rmSync(base, { recursive: true, force: true });
       rmSync(elsewhere, { recursive: true, force: true });
     }
   });
