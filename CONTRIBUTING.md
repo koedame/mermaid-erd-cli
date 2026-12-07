@@ -50,8 +50,10 @@ bash scripts/verify-db.sh
 and Vue bundles (`dist/mermaid.min.js` of the `mermaid` package and
 `dist/vue.global.prod.js` of the `vue` package, copied as they are published) and
 `tailwind.css`. Their versions are in `scripts/licenses/bundles.json`. They are
-files, not npm dependencies, so `node scripts/audit-vendor.mjs` checks those two
-versions against the npm advisory database; the Audit workflow runs it. The
+files, not npm dependencies, so `node scripts/audit-vendor.mjs` checks that each
+file is byte-for-byte the file npm publishes for that version (`upstream` in
+`bundles.json`) and then checks the versions against the npm advisory database;
+the Audit workflow runs it. The
 stylesheet is not downloaded; it is built from the viewer's markup with the
 Tailwind CSS command-line tool (4.x, with the forms plugin).
 Inputs are in `scripts/tailwind/`.
