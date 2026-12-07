@@ -72,4 +72,9 @@ describe("vendored front-end files", () => {
     expect(mermaid).toContain(`"${bundles.mermaid.version}"`);
     expect(vue.slice(0, 200)).toContain(`vue v${bundles.vue.version}`);
   });
+
+  it("names in bundles.json the file of the npm package each bundle is a copy of, which is what scripts/audit-vendor.mjs compares byte for byte, when the vendored files are checked", () => {
+    expect(bundles.mermaid.upstream).toBe("dist/mermaid.min.js");
+    expect(bundles.vue.upstream).toBe("dist/vue.global.prod.js");
+  });
 });
