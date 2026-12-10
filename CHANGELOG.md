@@ -6,6 +6,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.3.2] - 2026-12-11
+
 ### Changed
 
 - In the viewer, a two-finger swipe on a trackpad now moves the diagram instead of
@@ -128,6 +130,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   Korean, Spanish, French, German, Portuguese, Russian), auto-detected from the
   browser language with a manual selector.
 
+[0.3.2]: https://github.com/koedame/mermaid-erd-cli/releases/tag/v0.3.2
 [0.3.1]: https://github.com/koedame/mermaid-erd-cli/releases/tag/v0.3.1
 [0.3.0]: https://github.com/koedame/mermaid-erd-cli/releases/tag/v0.3.0
 [0.2.0]: https://github.com/koedame/mermaid-erd-cli/releases/tag/v0.2.0
