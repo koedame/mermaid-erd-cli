@@ -1,0 +1,59 @@
+name: Release
+
+# Pushing a version tag stages that version on npm. Nothing is published until
+# a maintainer approves the staged version with 2FA (npmjs.com, "Staged
+# Packages" tab, or `npm stage approve <stage-id>`), so a tag push alone cannot
+# release anything.
+#
+# Authentication is npm trusted publishing (OIDC): no npm token is stored in
+# this repository or on any machine. The package's trusted publisher entry on
+# npmjs.com names this workflow file and allows `npm stage publish` only, not
+# direct `npm publish`.
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  stage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write # trusted publishing
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+
+      # Staging needs npm 11.15.0 or later; the npm bundled with Node 22 is older.
+      # Pinned to an exact version because this job holds the OIDC token.
+      - name: Install a staging-capable npm
+        run: npm install -g npm@11.21.3
+
+      - name: Check the tag is main's version
+        run: |
+          set -eu
+          version="$(node -p "require('./package.json').version")"
+          if [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "Tag $GITHUB_REF_NAME does not match package.json version $version" >&2
+            exit 1
+          fi
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main || {
+            echo "Tagged commit is not on main" >&2
+            exit 1
+          }
+
+      # No dependency install scripts: this job can mint an OIDC token.
+      - run: npm ci --ignore-scripts
+
+      # prepack builds dist/ before the tarball is assembled.
+      - name: Stage the version on npm
+        run: npm stage publish

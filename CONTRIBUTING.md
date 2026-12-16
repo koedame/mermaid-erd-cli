@@ -99,14 +99,27 @@ and say where it comes from when it is not yours.
 
 ## Releasing
 
-Releases are published manually from a maintainer's machine; there is no CI
-publish step.
+A release is staged from CI and approved by a maintainer. npm no longer lets an
+access token that bypasses 2FA publish directly (direct publishing with such
+tokens ends in January 2027), so no npm token is used: the `Release` workflow
+authenticates with npm trusted publishing (OIDC) and runs `npm stage publish`,
+and the version goes public only when a maintainer approves it with 2FA.
+
+One-time setup, on npmjs.com for the `mermaid-erd-cli` package (Settings, Trusted
+publisher): GitHub Actions, repository `koedame/mermaid-erd-cli`, workflow
+`release.yml`, and allow `npm stage publish` only (leave direct `npm publish`
+off).
 
 1. Bump `version` in `package.json` and add a matching `CHANGELOG.md` entry;
    commit and push to `main`.
-2. From a clean checkout of that commit, run `npm publish --access public`. The
-   `prepack` script builds `dist/` before the tarball is assembled.
-3. Tag the released commit: `git tag vX.Y.Z && git push origin vX.Y.Z`.
+2. Tag the commit: `git tag vX.Y.Z && git push origin vX.Y.Z`. The `Release`
+   workflow checks that the tag matches `package.json` and is on `main`, builds
+   `dist/` (the `prepack` script), and stages the version.
+3. A maintainer approves the staged version: on npmjs.com open the package's
+   **Staged Packages** tab and click **Approve** (2FA is asked), or run
+   `npm stage list mermaid-erd-cli` and `npm stage approve <stage-id>`
+   (npm 11.15.0 or later). To abort, reject it (`npm stage reject <stage-id>`)
+   and delete the tag (`git push origin :vX.Y.Z`).
 4. Create a GitHub release for the tag, using the `CHANGELOG.md` entry as the
    notes: `gh release create vX.Y.Z --title vX.Y.Z --notes "<changelog section>"`.
 5. Build and push the multi-arch Docker image to both registries. Log in first
