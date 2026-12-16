@@ -34,8 +34,9 @@ jobs:
           node-version: 22
 
       # Staging needs npm 11.15.0 or later; the npm bundled with Node 22 is older.
+      # Pinned to an exact version because this job holds the OIDC token.
       - name: Install a staging-capable npm
-        run: npm install -g "npm@^11.15.0"
+        run: npm install -g npm@11.21.3
 
       - name: Check the tag is main's version
         run: |
@@ -50,7 +51,8 @@ jobs:
             exit 1
           }
 
-      - run: npm ci
+      # No dependency install scripts: this job can mint an OIDC token.
+      - run: npm ci --ignore-scripts
 
       # prepack builds dist/ before the tarball is assembled.
       - name: Stage the version on npm
