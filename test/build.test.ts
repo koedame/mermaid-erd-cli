@@ -135,4 +135,26 @@ describe("buildSchemaData Mermaid safety", () => {
     expect(kids.Columns[0].comment).toBe("%{b}");
     expect(JSON.stringify({ Models, Relations })).not.toContain("%%");
   });
+
+  it("writes control characters in names and comments as a space", () => {
+    const controls = "a\u001b]0;t\u0007b\u009b31mc\u007fd\u0000e";
+    const { Models, Relations } = buildSchemaData({
+      tables: [
+        { name: "parents", comment: null, columns: [], foreignKeys: [] },
+        {
+          name: `kids${controls}`,
+          comment: controls,
+          columns: [
+            { name: "x", type: "text", nullable: true, primaryKey: false, comment: controls },
+          ],
+          foreignKeys: [{ columns: ["parent_id"], referencedTable: "parents" }],
+        },
+      ],
+    });
+    const kids = Models.find((m) => m.ModelName.startsWith("kids"))!;
+    expect(kids.TableName).toBe("kidsa ]0;t b 31mc d e");
+    expect(kids.TableComment).toBe("a ]0;t b 31mc d e");
+    expect(kids.Columns[0].comment).toBe("a ]0;t b 31mc d e");
+    expect(JSON.stringify({ Models, Relations })).not.toMatch(/\\u00|[\u0080-\u009f]/);
+  });
 });

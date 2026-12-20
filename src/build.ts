@@ -47,7 +47,7 @@ function sanitizeIdentifier(name: string): string {
  */
 function sanitizeText(text: string): string {
   return text
-    .replace(/["\r\n]+/g, " ")
+    .replace(/["\p{Cc}]+/gu, " ")
     .replace(/\s+/g, " ")
     .replace(/%+/g, "%")
     .trim();
