@@ -30,6 +30,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   a symbolic link outside it is now checked the same way: the links on the way are
   resolved one at a time, and a symbolic link below the current directory makes
   the run fail instead of being followed.
+- Control characters in table names and comments are written as a space, so the
+  Mermaid and JSON output carries none of them.
 
 ### Documentation
 
