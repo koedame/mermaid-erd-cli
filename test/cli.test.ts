@@ -274,6 +274,34 @@ describe("CLI output", () => {
     }
   });
 
+  it("treats an absolute --out reached through an outside link into a directory below the current one as below it", async () => {
+    const base = mkdtempSync(join(tmpdir(), "merd-base-"));
+    const elsewhere = mkdtempSync(join(tmpdir(), "merd-elsewhere-"));
+    try {
+      const work = join(base, "work");
+      mkdirSync(join(work, "docs"), { recursive: true });
+      writeFileSync(join(elsewhere, "index.html"), "keep me\n");
+      symlinkSync(elsewhere, join(work, "docs", "erd"));
+      const callersLinkToDocs = join(base, "docs-link");
+      const callersLinkToErd = join(base, "erd-link");
+      symlinkSync(join(work, "docs"), callersLinkToDocs);
+      symlinkSync(join(work, "docs", "erd"), callersLinkToErd);
+      const loader = pathToFileURL(tsxLoader).href;
+      for (const out of [
+        join(callersLinkToDocs, "erd", "index.html"),
+        join(callersLinkToErd, "index.html"),
+      ]) {
+        await expect(
+          run("node", ["--import", loader, cli, "--db", dbPath, "--out", out], { cwd: work }),
+        ).rejects.toMatchObject({ stderr: expect.stringContaining("is a symbolic link") });
+      }
+      expect(await readFile(join(elsewhere, "index.html"), "utf8")).toBe("keep me\n");
+    } finally {
+      rmSync(base, { recursive: true, force: true });
+      rmSync(elsewhere, { recursive: true, force: true });
+    }
+  });
+
   it("follows a symbolic link in a directory outside the current directory", async () => {
     const real = mkdtempSync(join(tmpdir(), "merd-real-"));
     const link = join(dir, "outside-link");

@@ -26,6 +26,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   shell's `$PWD` after `cd` through a symbolic link, or `/tmp` on macOS) is now
   checked like a relative one: a symbolic link in a directory below the current
   directory makes the run fail instead of being followed.
+- An absolute `--out` that reaches a directory below the current directory through
+  a symbolic link outside it is now checked the same way: the links on the way are
+  resolved one at a time, and a symbolic link below the current directory makes
+  the run fail instead of being followed.
 
 ### Documentation
 

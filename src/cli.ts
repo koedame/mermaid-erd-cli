@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-import { type BigIntStats, constants } from "node:fs";
-import { lstat, mkdir, open, stat } from "node:fs/promises";
+import { constants } from "node:fs";
+import { lstat, mkdir, open, readlink, stat } from "node:fs/promises";
 import { createServer } from "node:http";
 import { isIP } from "node:net";
 import { dirname, join, parse as parsePath, resolve, sep } from "node:path";
@@ -185,35 +185,57 @@ async function writeOutput(outPath: string, content: string): Promise<void> {
   }
 }
 
-// Walks the directories of `dir` from the root. The current directory is
-// recognised by device and inode rather than by its spelling, so a path that
-// names it through a link (a shell's $PWD after `cd` through a link, or /tmp on
-// macOS) still counts as under it; every directory after it must not be a link.
+// Walks the directories of `dir` from the root, resolving each symbolic link on
+// the way one component at a time, the way the kernel does. The current
+// directory is recognised by device and inode rather than by its spelling, so a
+// path still counts as under it when it names it, or a directory below it,
+// through a link (a shell's $PWD after `cd` through a link, /tmp on macOS, or a
+// link of the caller's that points into it). Below the current directory no
+// directory on the way may be a link.
 async function refuseLinksBelowCwd(dir: string): Promise<void> {
   const cwd = await stat(process.cwd(), { bigint: true });
-  const isCwd = (s: BigIntStats) => s.dev === cwd.dev && s.ino === cwd.ino;
+  const isCwd = async (path: string) => {
+    const s = await stat(path, { bigint: true });
+    return s.dev === cwd.dev && s.ino === cwd.ino;
+  };
   const missing = (err: NodeJS.ErrnoException) => {
     if (err.code === "ENOENT" || err.code === "ENOTDIR") return null;
     throw err;
   };
+  const split = (path: string) => path.split(sep === "\\" ? /[\\/]/ : "/").filter(Boolean);
+  const isUnder = (path: string, base: string) =>
+    path === base || path.startsWith(base.endsWith(sep) ? base : base + sep);
+
   const { root } = parsePath(dir);
   let current = root;
-  let below = isCwd(await stat(root, { bigint: true }));
-  for (const part of dir.slice(root.length).split(sep).filter(Boolean)) {
+  let cwdPath = (await isCwd(root)) ? root : null;
+  const parts = split(dir.slice(root.length));
+  let links = 0;
+  while (parts.length > 0) {
+    const part = parts.shift() as string;
+    if (part === ".") continue;
+    if (part === "..") {
+      current = dirname(current);
+      if (cwdPath !== null && !isUnder(current, cwdPath)) cwdPath = null;
+      if (cwdPath === null && (await isCwd(current))) cwdPath = current;
+      continue;
+    }
     current = join(current, part);
     const entry = await lstat(current, { bigint: true }).catch(missing);
     if (entry === null) return;
-    if (below) {
-      if (entry.isSymbolicLink()) {
+    if (entry.isSymbolicLink()) {
+      if (cwdPath !== null) {
         throw new Error(`${current} is a symbolic link; remove it or choose another --out`);
       }
+      if (++links > 40) throw new Error(`Too many symbolic links in ${dir}`);
+      const target = await readlink(current);
+      const targetRoot = parsePath(target).root;
+      current = targetRoot === "" ? dirname(current) : targetRoot;
+      if (targetRoot !== "" && (await isCwd(current))) cwdPath = current;
+      parts.unshift(...split(target.slice(targetRoot.length)));
       continue;
     }
-    const target = entry.isSymbolicLink()
-      ? await stat(current, { bigint: true }).catch(missing)
-      : entry;
-    if (target === null) return;
-    below = isCwd(target);
+    if (cwdPath === null && entry.dev === cwd.dev && entry.ino === cwd.ino) cwdPath = current;
   }
 }
 
