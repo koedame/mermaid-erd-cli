@@ -6,6 +6,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- "Download PNG File" on a large diagram no longer saves an empty image without saying
+  so. A canvas past the browser's limits draws nothing, so the PNG is now scaled down to
+  fit (16384 px a side, 100 million pixels, proportions kept), and an export that still
+  cannot be encoded shows the usual error.
+- The downloaded SVG and PNG now carry the background the viewer shows. They were
+  transparent, so the light grey relation lines nearly vanished on a white page.
+
 ### Changed
 
 - When MySQL 8 refuses a login without TLS (`caching_sha2_password` needs the server's
