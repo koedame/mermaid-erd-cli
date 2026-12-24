@@ -28,6 +28,20 @@ const FK_SQL = `
   ORDER BY TABLE_NAME, CONSTRAINT_NAME, ORDINAL_POSITION;
 `;
 
+export function connectErrorMessage(err: unknown): string {
+  const message = `Could not connect to MySQL: ${(err as Error).message}`;
+  if ((err as { code?: string }).code !== "PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED") return message;
+  return [
+    message,
+    "",
+    "MySQL 8 logs in with caching_sha2_password, which needs either TLS or the server's public key.",
+    'Connect over TLS by adding an ssl option to the URL, e.g. "...?ssl=%7B%7D" (the server certificate must be signed by a CA your system trusts).',
+    'A server with a self-signed certificate (the MySQL default) fails that check; ?ssl={"rejectUnauthorized":false} still encrypts the connection but does not verify who answers.',
+    "Only for a throwaway database you reach over a network you trust, add ?allowPublicKeyRetrieval=true.",
+    "On an untrusted network that lets an attacker in the path recover the password, so do not use it there.",
+  ].join("\n");
+}
+
 export class MysqlIntrospector implements Introspector {
   constructor(private readonly url: string) {}
 
@@ -45,7 +59,7 @@ export class MysqlIntrospector implements Introspector {
     try {
       conn = await mysql.createConnection(this.url);
     } catch (err) {
-      throw new Error(`Could not connect to MySQL: ${(err as Error).message}`);
+      throw new Error(connectErrorMessage(err));
     }
     try {
       const [columns] = await conn.query(COLUMNS_SQL, [database]);

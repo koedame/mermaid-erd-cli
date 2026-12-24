@@ -78,6 +78,18 @@ Le pilote de votre base n’est chargé qu’en cas de besoin ; installez donc u
 
 L’analyse des exports de schéma (`--schema`) ne nécessite aucun pilote.
 
+### Se connecter à MySQL 8
+
+MySQL 8 s’authentifie avec `caching_sha2_password`. Sur une connexion sans TLS, le pilote `mysql2` refuse de récupérer la clé publique du serveur, car n’importe qui sur le chemin réseau pourrait la remplacer par la sienne et retrouver le mot de passe. La connexion échoue alors avec `Server requested authentication using caching_sha2_password ... allowPublicKeyRetrieval`. Choisissez l’une de ces options :
+
+- **Utiliser TLS (recommandé).** Ajoutez `ssl` à l’URL. `?ssl=%7B%7D` (c’est-à-dire `{}`) active TLS et vérifie le certificat du serveur avec les autorités de certification de confiance de votre système. Un serveur à certificat auto-signé (la configuration par défaut de MySQL) échoue à cette vérification ; `?ssl={"rejectUnauthorized":false}` chiffre la connexion mais ne vérifie pas l’identité du serveur.
+- **Autoriser la récupération de la clé publique.** Ajoutez `?allowPublicKeyRetrieval=true`, uniquement pour une base jetable sur un réseau de confiance, comme un conteneur de développement local. Sur un réseau non fiable, un attaquant placé sur le chemin peut retrouver le mot de passe.
+
+```bash
+npx mermaid-erd-cli --db "mysql://user:pass@db.example.com:3306/mydb?ssl=%7B%7D"
+npx mermaid-erd-cli --db 'mysql://user:pass@localhost:3306/mydb?ssl={"rejectUnauthorized":false}'
+```
+
 ## Docker
 
 Des images préconstruites sont publiées à chaque version sur GitHub Container

@@ -13,7 +13,13 @@ trap cleanup EXIT
 cleanup
 
 check() { # <file> <pattern> <label>
+  if [ ! -s "$1" ]; then echo "  MISSING: $3 (no output file $1)"; FAIL=1; return; fi
   if grep -qF "$2" "$1"; then echo "  ok: $3"; else echo "  MISSING: $3 ($2)"; FAIL=1; fi
+}
+
+check_ignored() { # <file>
+  if [ ! -s "$1" ]; then echo "  MISSING: schema_migrations ignored (no output file $1)"; FAIL=1; return; fi
+  if grep -q 'schema_migrations {' "$1"; then echo "  LEAK: schema_migrations not ignored"; FAIL=1; else echo "  ok: schema_migrations ignored"; fi
 }
 
 PG_SQL="
@@ -52,7 +58,7 @@ check "$PGMMD" 'posts ||--o{ post_tags :' "join table FK posts->post_tags"
 check "$PGMMD" 'tags ||--o{ post_tags :' "join table FK tags->post_tags"
 check "$PGMMD" '%% table comment: the teams' "table comment"
 check "$PGMMD" 'post_id PK' "composite PK column"
-if grep -q 'schema_migrations {' "$PGMMD"; then echo "  LEAK: schema_migrations not ignored"; FAIL=1; else echo "  ok: schema_migrations ignored"; fi
+check_ignored "$PGMMD"
 
 echo "== MySQL =="
 docker run -d --name "$MY" -e MYSQL_ROOT_PASSWORD=pass -e MYSQL_DATABASE=appdb -p 33060:3306 mysql:8 >/dev/null
@@ -64,7 +70,7 @@ const mysql = require("mysql2/promise");
 (async () => {
   for (let i = 0; i < 60; i++) {
     try {
-      const c = await mysql.createConnection("mysql://root:pass@localhost:33060/appdb");
+      const c = await mysql.createConnection("mysql://root:pass@localhost:33060/appdb?allowPublicKeyRetrieval=true");
       await c.query("SELECT 1");
       await c.end();
       process.exit(0);
@@ -76,13 +82,13 @@ const mysql = require("mysql2/promise");
 echo "$MY_SQL" | docker exec -i "$MY" mysql -uroot -ppass appdb 2>/dev/null
 MYMMD=/tmp/merd-my/erd.mmd
 rm -f "$MYMMD"
-node dist/cli.js --db "mysql://root:pass@localhost:33060/appdb" --format mermaid --out "$MYMMD"
+node dist/cli.js --db "mysql://root:pass@localhost:33060/appdb?allowPublicKeyRetrieval=true" --format mermaid --out "$MYMMD"
 check "$MYMMD" 'teams ||--o{ users :' "mandatory FK teams->users"
 check "$MYMMD" 'users |o--o{ users :' "optional self-ref users->users"
 check "$MYMMD" 'posts ||--o{ post_tags :' "join table FK posts->post_tags"
 check "$MYMMD" '%% table comment: the teams' "table comment"
 check "$MYMMD" 'post_id PK' "composite PK column"
-if grep -q 'schema_migrations {' "$MYMMD"; then echo "  LEAK: schema_migrations not ignored"; FAIL=1; else echo "  ok: schema_migrations ignored"; fi
+check_ignored "$MYMMD"
 
 echo "================"
 if [ "$FAIL" -eq 0 ]; then echo "DB VERIFY PASS"; else echo "DB VERIFY FAIL"; fi

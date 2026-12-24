@@ -78,6 +78,18 @@ El controlador de tu base de datos solo se carga cuando se necesita, así que in
 
 El análisis de volcados de esquema (`--schema`) no requiere ningún controlador.
 
+### Conexión a MySQL 8
+
+MySQL 8 inicia sesión con `caching_sha2_password`. En una conexión sin TLS, el controlador `mysql2` se niega a obtener la clave pública del servidor, porque cualquiera en la ruta de red podría sustituirla por la suya y recuperar la contraseña. La conexión falla entonces con `Server requested authentication using caching_sha2_password ... allowPublicKeyRetrieval`. Elige una de estas opciones:
+
+- **Usar TLS (recomendado).** Añade `ssl` a la URL. `?ssl=%7B%7D` (es decir, `{}`) activa TLS y comprueba el certificado del servidor con las CA en las que confía tu sistema. Un servidor con certificado autofirmado (el valor por defecto de MySQL) no pasa esa comprobación; `?ssl={"rejectUnauthorized":false}` cifra la conexión, pero no verifica quién responde.
+- **Permitir la obtención de la clave pública.** Añade `?allowPublicKeyRetrieval=true`, solo para una base de datos desechable en una red de confianza, como un contenedor de desarrollo local. En una red no fiable, un atacante en la ruta puede recuperar la contraseña.
+
+```bash
+npx mermaid-erd-cli --db "mysql://user:pass@db.example.com:3306/mydb?ssl=%7B%7D"
+npx mermaid-erd-cli --db 'mysql://user:pass@localhost:3306/mydb?ssl={"rejectUnauthorized":false}'
+```
+
 ## Docker
 
 Las imágenes precompiladas se publican en cada lanzamiento en GitHub Container

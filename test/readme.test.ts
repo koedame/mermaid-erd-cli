@@ -44,6 +44,17 @@ describe("localized READMEs", () => {
     }
   });
 
+  it("explains how to connect to MySQL 8 without TLS in every README, with TLS first", () => {
+    for (const f of files) {
+      const text = read(f);
+      expect(text, f).toContain("?ssl=%7B%7D");
+      expect(text, f).toContain("?allowPublicKeyRetrieval=true");
+      expect(text.indexOf("?ssl=%7B%7D"), f).toBeLessThan(
+        text.indexOf("?allowPublicKeyRetrieval=true"),
+      );
+    }
+  });
+
   it("links the GitHub Pages live demo from every README", () => {
     for (const f of files) {
       expect(read(f), f).toContain("https://koedame.github.io/mermaid-erd-cli/");
