@@ -6,6 +6,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- When MySQL 8 refuses a login without TLS (`caching_sha2_password` needs the server's
+  public key, which `mysql2` no longer fetches over a plain connection), the error now
+  says what to do next: connect over TLS, or add `allowPublicKeyRetrieval=true` for a
+  throwaway database on a trusted network. All READMEs have a "Connecting to MySQL 8"
+  section. `allowPublicKeyRetrieval` stays off by default.
+
 ## [0.3.2] - 2026-12-11
 
 ### Changed

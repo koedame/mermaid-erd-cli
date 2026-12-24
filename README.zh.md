@@ -78,6 +78,18 @@ npx mermaid-erd-cli --db ./dev.sqlite3 --format json | jq '.Models[].TableName'
 
 模式转储解析(`--schema`)完全不需要任何驱动。
 
+### 连接 MySQL 8
+
+MySQL 8 使用 `caching_sha2_password` 登录。在没有 TLS 的连接上,`mysql2` 驱动会拒绝获取服务器公钥,因为网络路径上的任何人都可能换成自己的公钥并还原出密码。连接会以 `Server requested authentication using caching_sha2_password ... allowPublicKeyRetrieval` 失败。请二选一:
+
+- **使用 TLS(推荐)。** 在 URL 中加上 `ssl`。`?ssl=%7B%7D`(即 `{}`)会启用 TLS,并用系统信任的 CA 校验服务器证书。使用自签名证书的服务器(MySQL 的默认情况)无法通过校验;`?ssl={"rejectUnauthorized":false}` 仍会加密连接,但不会验证对端身份。
+- **允许获取公钥。** 加上 `?allowPublicKeyRetrieval=true`,仅用于你信任的网络上的一次性数据库(例如本地开发容器)。在不可信的网络上,路径中的攻击者可以借此还原出密码。
+
+```bash
+npx mermaid-erd-cli --db "mysql://user:pass@db.example.com:3306/mydb?ssl=%7B%7D"
+npx mermaid-erd-cli --db 'mysql://user:pass@localhost:3306/mydb?ssl={"rejectUnauthorized":false}'
+```
+
 ## Docker
 
 每次发布时，预构建镜像都会同步发布到 GitHub Container Registry 和

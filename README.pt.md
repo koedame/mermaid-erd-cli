@@ -78,6 +78,18 @@ O driver do seu banco só é carregado quando necessário, então instale apenas
 
 A análise de dumps de esquema (`--schema`) não requer driver algum.
 
+### Conectar ao MySQL 8
+
+O MySQL 8 faz login com `caching_sha2_password`. Em uma conexão sem TLS, o driver `mysql2` se recusa a obter a chave pública do servidor, porque qualquer pessoa no caminho da rede poderia trocá-la pela sua e recuperar a senha. A conexão então falha com `Server requested authentication using caching_sha2_password ... allowPublicKeyRetrieval`. Escolha uma destas opções:
+
+- **Usar TLS (recomendado).** Adicione `ssl` à URL. `?ssl=%7B%7D` (ou seja, `{}`) ativa o TLS e verifica o certificado do servidor com as CAs em que o seu sistema confia. Um servidor com certificado autoassinado (o padrão do MySQL) não passa nessa verificação; `?ssl={"rejectUnauthorized":false}` criptografa a conexão, mas não verifica quem responde.
+- **Permitir a obtenção da chave pública.** Adicione `?allowPublicKeyRetrieval=true`, apenas para um banco de dados descartável em uma rede confiável, como um contêiner de desenvolvimento local. Em uma rede não confiável, um atacante no caminho pode recuperar a senha.
+
+```bash
+npx mermaid-erd-cli --db "mysql://user:pass@db.example.com:3306/mydb?ssl=%7B%7D"
+npx mermaid-erd-cli --db 'mysql://user:pass@localhost:3306/mydb?ssl={"rejectUnauthorized":false}'
+```
+
 ## Docker
 
 Imagens pré-compiladas são publicadas a cada lançamento no GitHub Container

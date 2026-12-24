@@ -78,6 +78,18 @@ npx mermaid-erd-cli --db ./dev.sqlite3 --format json | jq '.Models[].TableName'
 
 스키마 덤프 파싱(`--schema`)은 드라이버가 전혀 필요 없습니다.
 
+### MySQL 8에 연결하기
+
+MySQL 8은 `caching_sha2_password`로 로그인합니다. TLS가 없는 연결에서는 네트워크 경로 상의 누군가가 자기 키로 바꿔치기해 비밀번호를 알아낼 수 있으므로, `mysql2` 드라이버는 서버 공개 키 가져오기를 거부합니다. 그러면 `Server requested authentication using caching_sha2_password ... allowPublicKeyRetrieval` 오류로 연결에 실패합니다. 다음 중 하나를 선택하세요.
+
+- **TLS 사용(권장).** URL에 `ssl`을 추가합니다. `?ssl=%7B%7D`(곧 `{}`)는 TLS를 켜고 시스템이 신뢰하는 CA로 서버 인증서를 검증합니다. 자체 서명 인증서를 쓰는 서버(MySQL 기본값)는 이 검증을 통과하지 못합니다. `?ssl={"rejectUnauthorized":false}`는 연결을 암호화하지만 상대가 진짜인지는 확인하지 않습니다.
+- **공개 키 가져오기 허용.** `?allowPublicKeyRetrieval=true`를 추가하되, 신뢰할 수 있는 네트워크의 일회용 데이터베이스(예: 로컬 개발 컨테이너)에만 사용하세요. 신뢰할 수 없는 네트워크에서는 경로 상의 공격자가 비밀번호를 알아낼 수 있습니다.
+
+```bash
+npx mermaid-erd-cli --db "mysql://user:pass@db.example.com:3306/mydb?ssl=%7B%7D"
+npx mermaid-erd-cli --db 'mysql://user:pass@localhost:3306/mydb?ssl={"rejectUnauthorized":false}'
+```
+
 ## Docker
 
 사전 빌드된 이미지는 각 릴리스마다 GitHub Container Registry와

@@ -78,6 +78,18 @@ npx mermaid-erd-cli --db ./dev.sqlite3 --format json | jq '.Models[].TableName'
 
 Для разбора дампов схемы (`--schema`) драйвер вообще не нужен.
 
+### Подключение к MySQL 8
+
+MySQL 8 проверяет вход через `caching_sha2_password`. В соединении без TLS драйвер `mysql2` отказывается получать открытый ключ сервера: любой, кто находится на сетевом пути, мог бы подменить его своим и восстановить пароль. Тогда подключение завершается ошибкой `Server requested authentication using caching_sha2_password ... allowPublicKeyRetrieval`. Выберите один из вариантов:
+
+- **Использовать TLS (рекомендуется).** Добавьте `ssl` в URL. `?ssl=%7B%7D` (то есть `{}`) включает TLS и проверяет сертификат сервера по центрам сертификации, которым доверяет ваша система. Сервер с самоподписанным сертификатом (настройка MySQL по умолчанию) эту проверку не проходит; `?ssl={"rejectUnauthorized":false}` шифрует соединение, но не проверяет, кто отвечает.
+- **Разрешить получение открытого ключа.** Добавьте `?allowPublicKeyRetrieval=true` только для одноразовой базы данных в доверенной сети, например в локальном контейнере для разработки. В недоверенной сети злоумышленник на пути может восстановить пароль.
+
+```bash
+npx mermaid-erd-cli --db "mysql://user:pass@db.example.com:3306/mydb?ssl=%7B%7D"
+npx mermaid-erd-cli --db 'mysql://user:pass@localhost:3306/mydb?ssl={"rejectUnauthorized":false}'
+```
+
 ## Docker
 
 Готовые образы публикуются с каждым выпуском в GitHub Container Registry и

@@ -78,6 +78,18 @@ Der Treiber für Ihre Datenbank wird nur bei Bedarf geladen – installieren Sie
 
 Das Parsen von Schema-Dumps (`--schema`) benötigt gar keinen Treiber.
 
+### Verbindung zu MySQL 8
+
+MySQL 8 meldet sich mit `caching_sha2_password` an. Über eine Verbindung ohne TLS weigert sich der Treiber `mysql2`, den öffentlichen Schlüssel des Servers abzurufen, weil jeder auf dem Netzwerkpfad ihn durch seinen eigenen ersetzen und das Passwort wiederherstellen könnte. Die Verbindung scheitert dann mit `Server requested authentication using caching_sha2_password ... allowPublicKeyRetrieval`. Wähle eine der folgenden Möglichkeiten:
+
+- **TLS verwenden (empfohlen).** Hänge `ssl` an die URL an. `?ssl=%7B%7D` (also `{}`) aktiviert TLS und prüft das Serverzertifikat gegen die CAs, denen dein System vertraut. Ein Server mit selbstsigniertem Zertifikat (der MySQL-Standard) besteht diese Prüfung nicht; `?ssl={"rejectUnauthorized":false}` verschlüsselt die Verbindung, prüft aber nicht, wer antwortet.
+- **Abruf des öffentlichen Schlüssels erlauben.** Hänge `?allowPublicKeyRetrieval=true` an, nur für eine Wegwerf-Datenbank in einem vertrauenswürdigen Netzwerk, etwa einen lokalen Entwicklungscontainer. In einem nicht vertrauenswürdigen Netzwerk kann ein Angreifer auf dem Pfad das Passwort wiederherstellen.
+
+```bash
+npx mermaid-erd-cli --db "mysql://user:pass@db.example.com:3306/mydb?ssl=%7B%7D"
+npx mermaid-erd-cli --db 'mysql://user:pass@localhost:3306/mydb?ssl={"rejectUnauthorized":false}'
+```
+
 ## Docker
 
 Vorgefertigte Images werden mit jedem Release in der GitHub Container Registry

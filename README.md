@@ -82,6 +82,18 @@ The driver for your database is loaded only when needed, so install just the one
 
 Schema-dump parsing (`--schema`) needs no driver at all.
 
+### Connecting to MySQL 8
+
+MySQL 8 logs in with `caching_sha2_password`. Over a connection without TLS, the `mysql2` driver refuses to fetch the server's public key, because anyone on the network path could substitute their own key and recover the password. The connection then fails with `Server requested authentication using caching_sha2_password ... allowPublicKeyRetrieval`. Pick one of these:
+
+- **Use TLS (preferred).** Add `ssl` to the URL. `?ssl=%7B%7D` (that is, `{}`) turns TLS on and checks the server certificate against the CAs your system trusts. A server with a self-signed certificate (MySQL's default) fails that check; `?ssl={"rejectUnauthorized":false}` still encrypts the connection but does not verify who answers.
+- **Allow public key retrieval.** Add `?allowPublicKeyRetrieval=true`, only for a throwaway database on a network you trust, such as a local development container. On an untrusted network it lets an attacker in the path recover the password.
+
+```bash
+npx mermaid-erd-cli --db "mysql://user:pass@db.example.com:3306/mydb?ssl=%7B%7D"
+npx mermaid-erd-cli --db 'mysql://user:pass@localhost:3306/mydb?ssl={"rejectUnauthorized":false}'
+```
+
 ## Docker
 
 Prebuilt images are published for each release to GitHub Container Registry and

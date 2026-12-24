@@ -78,6 +78,18 @@ npx mermaid-erd-cli --db ./dev.sqlite3 --format json | jq '.Models[].TableName'
 
 スキーマダンプ解析（`--schema`）はドライバ不要です。
 
+### MySQL 8 に接続する
+
+MySQL 8 は `caching_sha2_password` でログインします。TLS なしの接続では、経路上の誰かが自分の鍵にすり替えてパスワードを取り出せるため、`mysql2` ドライバはサーバーの公開鍵の取得を断ります。接続は `Server requested authentication using caching_sha2_password ... allowPublicKeyRetrieval` で失敗します。次のどちらかにします。
+
+- **TLS を使う（推奨）。** URL に `ssl` を足します。`?ssl=%7B%7D`（`{}` のこと）は TLS を有効にし、サーバー証明書を OS が信頼する CA で検証します。自己署名証明書のサーバー（MySQL の既定）はこの検証に通りません。`?ssl={"rejectUnauthorized":false}` なら通信は暗号化されますが、相手が本物かは確かめません。
+- **公開鍵の取得を許可する。** `?allowPublicKeyRetrieval=true` を足します。使い捨てのデータベースを、信頼できるネットワーク（手元の開発用コンテナなど）で使うときだけにしてください。信頼できないネットワークでは、経路上の攻撃者にパスワードを取られます。
+
+```bash
+npx mermaid-erd-cli --db "mysql://user:pass@db.example.com:3306/mydb?ssl=%7B%7D"
+npx mermaid-erd-cli --db 'mysql://user:pass@localhost:3306/mydb?ssl={"rejectUnauthorized":false}'
+```
+
 ## Docker
 
 ビルド済みイメージは各リリースごとに GitHub Container Registry と
