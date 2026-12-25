@@ -27,7 +27,8 @@ function mermaidErd(args: string[]) {
 // Ask the OS for a free TCP port, then release it so the CLI can claim it.
 // There is an unavoidable TOCTOU window between releasing the probe and the CLI
 // re-binding; on a busy host another process could grab the port first. We use
-// it only because the CLI needs to be told the port before it starts.
+// it only where the test is about the `--port` value itself; other serve tests
+// omit --port and read the port the CLI reports.
 function freePort(): Promise<number> {
   return new Promise((resolve, reject) => {
     const probe = createServer();
@@ -366,15 +367,12 @@ describe("CLI --serve", () => {
   }, 20_000);
 
   it("warns and binds every interface when --host is 0.0.0.0, staying reachable via localhost", async () => {
-    const port = await freePort();
-    const { child, stderr } = await spawnServe([
+    const { port, child, stderr } = await spawnServe([
       "--db",
       dbPath,
       "--serve",
       "--host",
       "0.0.0.0",
-      "--port",
-      String(port),
     ]);
     try {
       expect(stderr).toContain("reachable from other machines on the network");
@@ -457,16 +455,7 @@ describe("CLI --serve", () => {
   }, 20_000);
 
   it("lets a request through by IP address, but not by domain name, when bound to 0.0.0.0", async () => {
-    const port = await freePort();
-    const { child } = await spawnServe([
-      "--db",
-      dbPath,
-      "--serve",
-      "--host",
-      "0.0.0.0",
-      "--port",
-      String(port),
-    ]);
+    const { port, child } = await spawnServe(["--db", dbPath, "--serve", "--host", "0.0.0.0"]);
     try {
       expect((await httpGet(port, `192.0.2.1:${port}`)).status).toBe(200);
       expect((await httpGet(port, `[2001:db8::1]:${port}`)).status).toBe(200);
