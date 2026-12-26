@@ -4,7 +4,7 @@
  * non-zero on any failure so it can gate CI / the dev loop.
  */
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, statSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -100,6 +100,168 @@ async function checkHostileSchema(context: BrowserContext): Promise<void> {
   }
   if (problems.length) fail(`hostile schema: ${problems.join("\n")}`);
   await page.close();
+}
+
+type Rgba = [number, number, number, number];
+
+async function cornerColors(page: Page, file: string, mime: string): Promise<Rgba[]> {
+  const source = `data:${mime};base64,${readFileSync(file).toString("base64")}`;
+  return page.evaluate(async (src) => {
+    const image = new Image();
+    image.src = src;
+    await image.decode();
+    const canvas = document.createElement("canvas");
+    canvas.width = image.naturalWidth;
+    canvas.height = image.naturalHeight;
+    const context = canvas.getContext("2d");
+    if (!context) throw new Error("no 2d context");
+    context.drawImage(image, 0, 0);
+    const [right, bottom] = [canvas.width - 3, canvas.height - 3];
+    return [
+      [2, 2],
+      [right, 2],
+      [2, bottom],
+      [right, bottom],
+    ].map(([x, y]) => [...context.getImageData(x, y, 1, 1).data] as Rgba);
+  }, source);
+}
+
+async function screenBackground(page: Page): Promise<Rgba> {
+  const box = await page.locator("#preview").evaluate((el) => {
+    const area = (el.closest(".overflow-hidden") ?? el) as HTMLElement;
+    const r = area.getBoundingClientRect();
+    return { x: r.x + 1, y: r.y + 1 };
+  });
+  const shot = await page.screenshot({ clip: { x: box.x, y: box.y, width: 4, height: 4 } });
+  const file = join(work, "screen-corner.png");
+  writeFileSync(file, shot);
+  return (await cornerColors(page, file, "image/png"))[0].map(Number) as Rgba;
+}
+
+async function paintedShare(page: Page, file: string, background: Rgba): Promise<number> {
+  const source = `data:image/png;base64,${readFileSync(file).toString("base64")}`;
+  return page.evaluate(
+    async ({ src, bg }) => {
+      const image = new Image();
+      image.src = src;
+      await image.decode();
+      const scale = Math.min(1, 2000 / image.naturalWidth);
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+      canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+      const context = canvas.getContext("2d");
+      if (!context) throw new Error("no 2d context");
+      context.drawImage(image, 0, 0, canvas.width, canvas.height);
+      const { data } = context.getImageData(0, 0, canvas.width, canvas.height);
+      let painted = 0;
+      for (let i = 0; i < data.length; i += 4) {
+        if (bg.some((v, channel) => Math.abs(data[i + channel] - v) > 8)) painted++;
+      }
+      return painted / (data.length / 4);
+    },
+    { src: source, bg: background },
+  );
+}
+
+function pngSize(file: string): [number, number] {
+  const bytes = readFileSync(file);
+  const signature = [137, 80, 78, 71, 13, 10, 26, 10];
+  if (!signature.every((b, i) => bytes[i] === b)) fail(`${file} is not a PNG`);
+  return [bytes.readUInt32BE(16), bytes.readUInt32BE(20)];
+}
+
+async function download(page: Page, label: string, name: string): Promise<string> {
+  const [dl] = await Promise.all([
+    page.waitForEvent("download", { timeout: 60_000 }),
+    page.getByText(label, { exact: false }).first().click(),
+  ]);
+  const file = join(work, name);
+  await dl.saveAs(file);
+  return file;
+}
+
+function sameColor(colors: Rgba[], expected: Rgba): boolean {
+  return colors.every((c) => c.every((v, i) => v === expected[i]));
+}
+
+async function checkExports(context: BrowserContext, page: Page): Promise<void> {
+  const screen = await screenBackground(page);
+  if (screen[3] !== 255) fail(`export: the viewer background is not opaque: ${screen}`);
+
+  const [width, height] = await page.evaluate(() => {
+    const el = document.querySelector("#preview > svg") as SVGSVGElement;
+    return [el.width.baseVal.value, el.height.baseVal.value];
+  });
+  const png = await download(page, "Download PNG File", "bg.png");
+  const [pngW, pngH] = pngSize(png);
+  if (pngW !== Math.floor(width) || pngH !== Math.floor(height)) {
+    fail(`export: small PNG is ${pngW}x${pngH}, the drawn diagram is ${width}x${height}`);
+  }
+  const pngCorners = await cornerColors(page, png, "image/png");
+  if (!sameColor(pngCorners, screen)) {
+    fail(
+      `export: PNG corners ${JSON.stringify(pngCorners)} are not the viewer background ${screen}`,
+    );
+  }
+
+  const svg = await download(page, "Download SVG File", "bg.svg");
+  const svgText = readFileSync(svg, "utf8");
+  if (!svgText.startsWith("<svg") || !svgText.endsWith("</svg>"))
+    fail("export: SVG is not a complete document");
+  const svgCorners = await cornerColors(page, svg, "image/svg+xml");
+  if (!sameColor(svgCorners, screen)) {
+    fail(
+      `export: SVG corners ${JSON.stringify(svgCorners)} are not the viewer background ${screen}`,
+    );
+  }
+
+  const bigDb = join(work, "big.sqlite3");
+  const db = new Database(bigDb);
+  const bigTables = ["alpha", "beta", "gamma", "delta", "epsilon", "zeta"];
+  for (const table of bigTables) {
+    const columns = Array.from({ length: 450 }, (_, i) => `c${i}`.padEnd(450, "x") + " TEXT");
+    db.exec(`CREATE TABLE ${table} (id INTEGER PRIMARY KEY, ${columns.join(", ")})`);
+  }
+  db.close();
+  const bigHtml = join(outDir, "big.html");
+  execFileSync("node", [join(root, "dist", "cli.js"), "--db", bigDb, "--out", bigHtml], {
+    stdio: "inherit",
+  });
+  const big = await context.newPage();
+  big.on("pageerror", (e) => fail(`export: pageerror on the large diagram: ${e.message}`));
+  const selection = Buffer.from(JSON.stringify({ selectModels: bigTables })).toString("base64");
+  await big.goto(`${pathToFileURL(bigHtml).href}#${selection}`);
+  await big.waitForFunction(
+    (tables) => {
+      const drawn = document.querySelector("#preview > svg")?.textContent ?? "";
+      return tables.every((table) => drawn.includes(table));
+    },
+    bigTables,
+    { timeout: 120_000 },
+  );
+  const [bigW, bigH] = await big.evaluate(() => {
+    const el = document.querySelector("#preview > svg") as SVGSVGElement;
+    return [el.width.baseVal.value, el.height.baseVal.value];
+  });
+  if (Math.max(bigW, bigH) <= 16384 && bigW * bigH <= 1e8) {
+    fail(`export: the large diagram (${bigW}x${bigH}) does not exceed the canvas limits`);
+  }
+  const bigPng = await download(big, "Download PNG File", "big.png");
+  const [savedW, savedH] = pngSize(bigPng);
+  if (!(savedW < bigW))
+    fail(`export: the large PNG was not scaled down (${savedW}x${savedH} of ${bigW}x${bigH})`);
+  if (Math.abs(savedW / savedH - bigW / bigH) > 0.01) {
+    fail(`export: the large PNG changed proportions (${savedW}x${savedH} of ${bigW}x${bigH})`);
+  }
+  if (savedW > 16384 || savedH > 16384 || savedW * savedH > 1e8) {
+    fail(`export: the large PNG ${savedW}x${savedH} is over the canvas limits`);
+  }
+  const painted = await paintedShare(page, bigPng, screen);
+  if (!(painted > 0.01))
+    fail(`export: the large PNG has no diagram on it (${painted} of it is painted)`);
+  if (await big.locator('[role="alert"]').count())
+    fail("export: an error banner shows after the large PNG");
+  await big.close();
 }
 
 type View = { x: number; y: number; scale: number };
@@ -301,6 +463,7 @@ async function main(): Promise<void> {
   const pngPath = join(work, "erd.png");
   await download.saveAs(pngPath);
   if (statSync(pngPath).size < 100) fail("exported PNG is empty");
+  await checkExports(context, page);
 
   // 6. Mouse wheel, two-finger scroll and pinch.
   await checkWheelAndTrackpad(page);
