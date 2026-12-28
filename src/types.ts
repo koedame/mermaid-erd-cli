@@ -11,9 +11,11 @@ export interface RawForeignKey {
   /** Local columns holding the reference, in definition order. */
   columns: string[];
   referencedTable: string;
+  referencedSchema?: string | null;
 }
 
 export interface RawTable {
+  schema?: string | null;
   name: string;
   comment?: string | null;
   columns: RawColumn[];
@@ -22,6 +24,7 @@ export interface RawTable {
 
 export interface RawSchema {
   tables: RawTable[];
+  warnings?: string[];
 }
 
 /**
