@@ -17,35 +17,83 @@ export class SqlDdlIntrospector implements Introspector {
 }
 
 export function parseSqlDdl(sql: string): RawSchema {
-  const cleaned = stripComments(sql);
-  // A length-preserving copy with string-literal *contents* blanked out, used
-  // for all structural parsing so commas, parens, and keywords inside a
-  // `DEFAULT '...'` / `CHECK '...'` / enum literal don't corrupt the parse.
-  // Real values (e.g. inline COMMENT text) are sliced from `cleaned` by index.
-  const masked = maskLiterals(cleaned);
-  const tables = new Map<string, RawTable>();
+  const { cleaned, masked, unclosed } = scan(sql);
+  const tables = new Map<string, TableDefinition>();
 
-  for (const { name, body, maskedBody } of findCreateTables(cleaned, masked)) {
-    tables.set(name, parseTableBody(name, body, maskedBody));
+  const created = findCreateTables(cleaned, masked);
+  for (const { name, body, maskedBody, comment } of created) {
+    const definition = parseTableBody(name, body, maskedBody);
+    definition.table.comment = comment;
+    tables.set(name, definition);
   }
 
-  applyAlterStatements(cleaned, masked, tables);
-  applyComments(cleaned, tables);
+  const findTable = nameLookup(tables.entries());
+  const lostForeignKeys = applyAlterStatements(cleaned, masked, findTable);
+  applyComments(cleaned, masked, findTable);
+
+  for (const definition of tables.values()) resolveKeys(definition, findTable);
+
+  const warnings: string[] = [];
+  const unread = (masked.match(CREATE_ANY_TABLE)?.length ?? 0) - created.length;
+  if (unread > 0) warnings.push(`${unread} CREATE TABLE statement(s) could not be read.`);
+  if (lostForeignKeys > 0) {
+    warnings.push(
+      `${lostForeignKeys} foreign key(s) are declared on a table that is not in the file.`,
+    );
+  }
+  if (unclosed) {
+    warnings.push("a quote is never closed; everything after it was skipped.");
+  }
+
+  return { tables: [...tables.values()].map((d) => d.table), warnings };
+}
+
+interface TableDefinition {
+  table: RawTable;
+  primaryKey: string[];
+}
+
+function nameLookup<T>(entries: Iterable<[string, T]>): (name: string) => T | undefined {
+  const exact = new Map(entries);
+  const folded = new Map<string, T | undefined>();
+  for (const [name, value] of exact) {
+    const key = name.toLowerCase();
+    folded.set(key, folded.has(key) ? undefined : value);
+  }
+  return (name) => exact.get(name) ?? folded.get(name.toLowerCase());
+}
+
+function columnLookup(table: RawTable): (name: string) => RawColumn | undefined {
+  return nameLookup(table.columns.map((c): [string, RawColumn] => [c.name, c]));
+}
+
+function resolveKeys(
+  { table, primaryKey }: TableDefinition,
+  findTable: (name: string) => TableDefinition | undefined,
+): void {
+  const findColumn = columnLookup(table);
+  for (const name of primaryKey) {
+    const column = findColumn(name);
+    if (!column) continue;
+    column.primaryKey = true;
+    column.nullable = false;
+  }
 
   // A column with both an inline `REFERENCES` and a table-level `FOREIGN KEY`
   // (or a separate ALTER) would otherwise emit duplicate edges. Dedupe by
-  // (columns, referenced table) per table.
-  for (const table of tables.values()) {
-    const seen = new Set<string>();
-    table.foreignKeys = table.foreignKeys.filter((fk) => {
+  // (columns, referenced table).
+  const seen = new Set<string>();
+  table.foreignKeys = table.foreignKeys
+    .map((fk) => ({
+      columns: fk.columns.map((name) => findColumn(name)?.name ?? name),
+      referencedTable: findTable(fk.referencedTable)?.table.name ?? fk.referencedTable,
+    }))
+    .filter((fk) => {
       const key = `${[...fk.columns].sort().join(",")}|${fk.referencedTable}`;
       if (seen.has(key)) return false;
       seen.add(key);
       return true;
     });
-  }
-
-  return { tables: [...tables.values()] };
 }
 
 /**
@@ -79,71 +127,203 @@ function dottedParts(ref: string): string[] {
 }
 
 /** Apply pg_dump-style `COMMENT ON TABLE/COLUMN ... IS '...'` statements. */
-function applyComments(sql: string, tables: Map<string, RawTable>): void {
-  const decode = (s: string) => s.replace(/''/g, "'");
-
-  const tableRe = new RegExp(`COMMENT\\s+ON\\s+TABLE\\s+(${ID})\\s+IS\\s+'((?:[^']|'')*)'`, "gi");
-  for (const m of sql.matchAll(tableRe)) {
-    const table = tables.get(unquote(m[1]));
-    if (table) table.comment = decode(m[2]);
-  }
-
-  const colRe = new RegExp(`COMMENT\\s+ON\\s+COLUMN\\s+(${ID})\\s+IS\\s+'((?:[^']|'')*)'`, "gi");
-  for (const m of sql.matchAll(colRe)) {
-    const parts = dottedParts(m[1]);
+function applyComments(
+  cleaned: string,
+  masked: string,
+  findTable: (name: string) => TableDefinition | undefined,
+): void {
+  const re = new RegExp(
+    `\\bCOMMENT\\s+ON\\s+(TABLE|COLUMN)\\s+(${ID})\\s+IS\\s+E?('\\s*')`,
+    "gidu",
+  );
+  const columnsOf = new Map<RawTable, (name: string) => RawColumn | undefined>();
+  for (const m of masked.matchAll(re)) {
+    const parts = dottedParts(sliceGroup(cleaned, m, 2));
+    const comment = literalValue(sliceGroup(cleaned, m, 3));
+    if (m[1].toUpperCase() === "TABLE") {
+      const table = findTable(parts[parts.length - 1])?.table;
+      if (table) table.comment = comment;
+      continue;
+    }
     if (parts.length < 2) continue; // need at least table.column
-    const columnName = parts[parts.length - 1];
-    const tableName = parts[parts.length - 2];
-    const table = tables.get(tableName);
-    const column = table?.columns.find((c) => c.name === columnName);
-    if (column) column.comment = decode(m[2]);
+    const table = findTable(parts[parts.length - 2])?.table;
+    if (!table) continue;
+    const findColumn = columnsOf.get(table) ?? columnLookup(table);
+    columnsOf.set(table, findColumn);
+    const column = findColumn(parts[parts.length - 1]);
+    if (column) column.comment = comment;
   }
 }
 
-function stripComments(sql: string): string {
-  return sql.replace(/\/\*[\s\S]*?\*\//g, " ").replace(/--[^\n]*/g, " ");
+function literalValue(literal: string): string {
+  return literal.slice(1, -1).replace(/''/g, "'");
 }
 
 /** Opening delimiter -> closing delimiter for the maskable quoted spans. */
 const QUOTE_CLOSE: Record<string, string> = { "'": "'", '"': '"', "`": "`", "[": "]" };
 
-/**
- * Return a same-length copy of `sql` with the *contents* of quoted spans —
- * string literals (`'...'`) AND quoted identifiers (`"..."`, `` `...` ``,
- * `[...]`) — replaced by spaces, keeping the delimiters and honoring doubled
- * escapes. Structural scanners run against this so a span's commas, parens,
- * keywords, and stray apostrophes are inert; indices stay aligned with the
- * original, from which real names/values are sliced.
- */
-function maskLiterals(sql: string): string {
-  let out = "";
+const MYSQL_DUMP =
+  /^-- (?:MySQL|MariaDB) dump|^-- phpMyAdmin|\)\s*ENGINE\s*=\s*(?:InnoDB|MyISAM|MEMORY|Aria)\b|^\)\s*DEFAULT\s+(?:CHARSET|CHARACTER\s+SET)\b/im;
+const FIRST_DATA_STATEMENT = /^[ \t]*(?:INSERT|REPLACE|UPDATE|MERGE|COPY)\s/im;
+const BACKTICK_STATEMENT = /^[ \t]*(?:CREATE|ALTER)\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?`/im;
+const MYSQL_ONLY_SYNTAX = /\bAUTO_INCREMENT\b|\p{L}\\'\p{L}/iu;
+const BACKSLASH_ESCAPES: Record<string, string> = {
+  n: "\n",
+  r: "\r",
+  t: "\t",
+  "0": "\0",
+  "%": "\\%",
+  _: "\\_",
+};
+
+const COPY_LINE = /COPY[ \t](?:"[^"\n]*"|[^;\n"])*;/iy;
+const DOLLAR_TAG = /\$(?:[A-Za-z_]\w*)?\$/y;
+const EVERY_DOLLAR_TAG = /(?=(\$(?:[A-Za-z_]\w*)?\$))/g;
+const DO_BLOCK_OPENING = /(?:^|[;\s])DO\s+(?:LANGUAGE\s+\w+\s+)?$/i;
+const PLAIN_TEXT = /[^-#/$'"`[\n]+/y;
+const QUOTED_TEXT: Record<string, RegExp> = {
+  "'": /[^'\\]+/y,
+  '"': /[^"\\]+/y,
+  "`": /[^`\\]+/y,
+  "]": /[^\]\\]+/y,
+};
+const GO_LINE = /GO[ \t]*(?=\r?\n|$)/iy;
+
+interface ScannedSql {
+  cleaned: string;
+  masked: string;
+  unclosed: boolean;
+}
+
+function dollarTagFinder(sql: string): (tag: string, from: number) => number {
+  const positions = new Map<string, number[]>();
+  for (const match of sql.matchAll(EVERY_DOLLAR_TAG)) {
+    const list = positions.get(match[1]);
+    if (list) list.push(match.index);
+    else positions.set(match[1], [match.index]);
+  }
+  for (const list of positions.values()) list.reverse();
+  return (tag, from) => {
+    const list = positions.get(tag) ?? [];
+    while (list.length && list[list.length - 1] < from) list.pop();
+    return list[list.length - 1] ?? -1;
+  };
+}
+
+function isMysql(sql: string): boolean {
+  const firstData = sql.search(FIRST_DATA_STATEMENT);
+  const schema = firstData === -1 ? sql : sql.slice(0, firstData);
+  return (
+    MYSQL_DUMP.test(schema) || (BACKTICK_STATEMENT.test(schema) && MYSQL_ONLY_SYNTAX.test(schema))
+  );
+}
+
+function scan(sql: string): ScannedSql {
+  const mysql = isMysql(sql);
+  const findDollarTag = dollarTagFinder(sql);
+  let doBlockTag: string | undefined;
+  let noCommentEnd = false;
+  let cleaned = "";
+  let masked = "";
+  let unclosed = false;
   let i = 0;
+  const matchAt = (re: RegExp): string | undefined => {
+    re.lastIndex = i;
+    return re.exec(sql)?.[0];
+  };
+  const emit = (text: string) => {
+    cleaned += text;
+    masked += text;
+  };
+  const skipTo = (end: number) => {
+    emit(" ");
+    i = end === -1 ? sql.length : end;
+  };
+
   while (i < sql.length) {
     const ch = sql[i];
-    const close = QUOTE_CLOSE[ch];
-    if (!close) {
-      out += ch;
-      i++;
+
+    const lineStart = i === 0 || sql[i - 1] === "\n";
+
+    if ((ch === "-" && sql[i + 1] === "-") || (ch === "#" && (mysql || lineStart))) {
+      skipTo(sql.indexOf("\n", i));
       continue;
     }
-    out += ch; // opening delimiter
-    i++;
-    while (i < sql.length) {
-      if (sql[i] === close) {
-        if (sql[i + 1] === close) {
-          out += "  "; // doubled-delimiter escape -> content
-          i += 2;
+    if (ch === "/" && sql[i + 1] === "*" && !noCommentEnd) {
+      const end = sql.indexOf("*/", i + 2);
+      if (end !== -1) {
+        skipTo(end + 2);
+        continue;
+      }
+      noCommentEnd = true;
+    }
+    if (lineStart) {
+      const copy = matchAt(COPY_LINE);
+      if (copy && /\sFROM\s+stdin\b/i.test(copy)) {
+        const end = sql.indexOf("\n\\.", i + copy.length);
+        skipTo(end === -1 ? -1 : end + 3);
+        continue;
+      }
+      const go = matchAt(GO_LINE);
+      if (go) {
+        emit(";");
+        i += go.length;
+        continue;
+      }
+    }
+    if (ch === "$" && !mysql) {
+      const tag = matchAt(DOLLAR_TAG);
+      if (tag && tag === doBlockTag) {
+        doBlockTag = undefined;
+        skipTo(i + tag.length);
+        continue;
+      }
+      if (tag && !/[\p{L}\p{N}_$]/u.test(sql[i - 1] ?? "")) {
+        const end = findDollarTag(tag, i + tag.length);
+        if (end !== -1) {
+          const opensDoBlock =
+            !doBlockTag && DO_BLOCK_OPENING.test(sql.slice(Math.max(0, i - 40), i));
+          if (opensDoBlock) doBlockTag = tag;
+          skipTo((opensDoBlock ? i : end) + tag.length);
           continue;
         }
-        out += close; // closing delimiter
-        i++;
-        break;
       }
-      out += " ";
-      i++;
+    }
+
+    const plain = matchAt(PLAIN_TEXT) ?? ch;
+    emit(plain);
+    i += plain.length;
+    const close = QUOTE_CLOSE[ch];
+    if (!close || (ch === "[" && /[\w\]]/.test(sql[i - 2] ?? ""))) continue;
+
+    const backslash =
+      (mysql && (ch === "'" || ch === '"')) ||
+      (ch === "'" && /(?:^|\W)E$/i.test(sql.slice(Math.max(0, i - 3), i - 1)));
+    unclosed = true;
+    while (i < sql.length) {
+      let text = sql[i];
+      if (text === close) {
+        if (sql[i + 1] !== close) {
+          emit(close);
+          i++;
+          unclosed = false;
+          break;
+        }
+        text = close + close; // doubled-delimiter escape -> content
+        i += 2;
+      } else if (text === "\\" && backslash && i + 1 < sql.length) {
+        const escaped = sql[i + 1];
+        text = escaped === close ? close + close : (BACKSLASH_ESCAPES[escaped] ?? escaped);
+        i += 2;
+      } else {
+        text = matchAt(QUOTED_TEXT[close]) ?? text;
+        i += text.length;
+      }
+      cleaned += text;
+      masked += " ".repeat(text.length);
     }
   }
-  return out;
+  return { cleaned, masked, unclosed };
 }
 
 /** Strip surrounding quotes/brackets from a segment, collapsing doubled escapes. */
@@ -176,30 +356,41 @@ function sliceGroup(source: string, match: RegExpExecArray, n: number): string {
 
 // A single identifier segment, then a dotted chain of segments. Supports
 // quoted/bracketed, mixed-case, and schema-qualified names from any dialect.
-const SEG = `(?:"(?:[^"]|"")+"|\`(?:[^\`]|\`\`)+\`|\\[(?:[^\\]]|\\]\\])+\\]|\\w+)`;
+const SEG = `(?:"(?:[^"]|"")+"|\`(?:[^\`]|\`\`)+\`|\\[(?:[^\\]]|\\]\\])+\\]|[\\p{L}\\p{M}\\p{N}_$]+)`;
 const ID = `${SEG}(?:\\.${SEG})*`;
 
 /** First column-constraint keyword; everything before it is the column type. */
 const COLUMN_CONSTRAINT_KEYWORD =
-  /\b(NOT\s+NULL|NULL|PRIMARY\s+KEY|UNIQUE|REFERENCES|DEFAULT|CHECK|GENERATED|COLLATE|COMMENT|CONSTRAINT|AUTO_INCREMENT|AUTOINCREMENT|ON\s+UPDATE|ON\s+DELETE)\b/i;
+  /\b(NOT\s+NULL|NULL|PRIMARY\s+KEY|UNIQUE|REFERENCES|DEFAULT|CHECK|GENERATED|COLLATE|COMMENT|CONSTRAINT|AUTO_INCREMENT|AUTOINCREMENT|ON\s+UPDATE|ON\s+DELETE|IDENTITY)\b/i;
+
+const CREATE_ANY_TABLE =
+  /\bCREATE\s+(?:OR\s+REPLACE\s+)?(?:(?:GLOBAL|LOCAL)\s+)?(?:\w+\s+)?TABLE\b/gi;
+const CREATE_TABLE = new RegExp(
+  `\\bCREATE\\s+(?:UNLOGGED\\s+)?TABLE\\s+(?:IF\\s+NOT\\s+EXISTS\\s+)?(${ID})\\s*\\(`,
+  "gidu",
+);
+
+const TABLE_COMMENT = /[^;(]*?\bCOMMENT(?:\s*=\s*|\s+)('\s*')/diy;
 
 function findCreateTables(
   cleaned: string,
   masked: string,
-): Array<{ name: string; body: string; maskedBody: string }> {
-  const re = new RegExp(`CREATE\\s+TABLE\\s+(?:IF\\s+NOT\\s+EXISTS\\s+)?(${ID})\\s*\\(`, "gid");
-  const out: Array<{ name: string; body: string; maskedBody: string }> = [];
+): Array<{ name: string; body: string; maskedBody: string; comment: string | null }> {
+  const out: Array<{ name: string; body: string; maskedBody: string; comment: string | null }> = [];
   // Match on `masked` so parens inside a literal/identifier can't be mistaken
   // for the table body; slice the real name and bodies from the same indices.
   const closeOf = matchingParens(masked);
-  for (const match of masked.matchAll(re)) {
+  for (const match of masked.matchAll(CREATE_TABLE)) {
     const openParen = (match.index ?? 0) + match[0].length - 1;
     const closeParen = closeOf.get(openParen);
     if (closeParen === undefined) continue;
+    TABLE_COMMENT.lastIndex = closeParen + 1;
+    const comment = TABLE_COMMENT.exec(masked);
     out.push({
       name: unquote(sliceGroup(cleaned, match, 1)),
       body: cleaned.slice(openParen + 1, closeParen),
       maskedBody: masked.slice(openParen + 1, closeParen),
+      comment: comment ? literalValue(sliceGroup(cleaned, comment, 1)) : null,
     });
   }
   return out;
@@ -237,15 +428,15 @@ function balancedSpan(sql: string, openIndex: number): [number, number] | null {
   return null;
 }
 
-/** Top-level comma-separated item spans, ignoring commas inside parentheses. */
+/** Top-level comma-separated item spans, ignoring commas inside brackets. */
 function topLevelSpans(body: string): Array<[number, number]> {
   const spans: Array<[number, number]> = [];
   let depth = 0;
   let start = 0;
   for (let i = 0; i < body.length; i++) {
     const ch = body[i];
-    if (ch === "(") depth++;
-    else if (ch === ")") depth--;
+    if (ch === "(" || ch === "[") depth++;
+    else if (ch === ")" || ch === "]") depth--;
     else if (ch === "," && depth === 0) {
       spans.push([start, i]);
       start = i + 1;
@@ -262,7 +453,7 @@ function topLevelSpans(body: string): Array<[number, number]> {
  * real text by the aligned offset.
  */
 function firstIdentifier(real: string, masked: string): string {
-  const m = new RegExp(`^\\s*(${ID})`).exec(masked);
+  const m = new RegExp(`^\\s*(${ID})`, "u").exec(masked);
   if (!m) return "";
   const end = m[0].length;
   return unquote(real.slice(end - m[1].length, end));
@@ -275,43 +466,58 @@ function splitColumnNames(real: string, masked: string): string[] {
     .filter(Boolean);
 }
 
-const CONSTRAINT_PREFIX = /^CONSTRAINT\s+\S+\s+/i;
+const CONSTRAINT_PREFIX = new RegExp(
+  `^CONSTRAINT\\s+(?:${SEG}\\s+)?(?=(?:PRIMARY\\s+KEY|FOREIGN\\s+KEY|UNIQUE|CHECK|EXCLUDE)\\b)`,
+  "iu",
+);
 
-function parseTableBody(name: string, body: string, maskedBody: string): RawTable {
+const INDEX_DEFINITION = new RegExp(
+  `^(?:(?:FULLTEXT|SPATIAL)\\s+(?:KEY|INDEX)|KEY|INDEX|EXCLUDE)\\b` +
+    `(?:\\s+(?!USING\\b)${SEG})?(?:\\s+(?:UNIQUE|CLUSTERED|NONCLUSTERED))*` +
+    `(?:\\s+USING\\s+\\w+)?\\s*\\((?!\\s*[\\d'])`,
+  "iu",
+);
+
+function parseTableBody(name: string, body: string, maskedBody: string): TableDefinition {
   const table: RawTable = { name, comment: null, columns: [], foreignKeys: [] };
-  const pkColumns = new Set<string>();
+  const definition: TableDefinition = { table, primaryKey: [] };
 
   // Iterate spans computed from the masked body (literal commas are inert),
   // slicing the real and masked text at the same offsets.
   for (const [s, e] of topLevelSpans(maskedBody)) {
     const item = body.slice(s, e).trim();
     const maskedItem = maskedBody.slice(s, e).trim();
-    const lead = item.replace(CONSTRAINT_PREFIX, "");
-    const maskedLead = maskedItem.replace(CONSTRAINT_PREFIX, "");
-
-    if (/^PRIMARY\s+KEY/i.test(maskedLead)) {
-      for (const col of columnList(lead, maskedLead)) pkColumns.add(col);
-      continue;
-    }
-    if (/^FOREIGN\s+KEY/i.test(maskedLead)) {
-      const fk = parseTableForeignKey(lead, maskedLead);
-      if (fk) table.foreignKeys.push(fk);
-      continue;
-    }
-    if (/^(UNIQUE|CHECK|KEY|INDEX|EXCLUDE|PRIMARY)\b/i.test(maskedLead)) continue;
+    if (applyTableConstraint(definition, item, maskedItem)) continue;
 
     const column = parseColumnDefinition(item, maskedItem);
     if (column) {
       table.columns.push(column.column);
-      if (column.primaryKey) pkColumns.add(column.column.name);
+      if (column.primaryKey) definition.primaryKey.push(column.column.name);
       if (column.foreignKey) table.foreignKeys.push(column.foreignKey);
     }
   }
+  return definition;
+}
 
-  for (const column of table.columns) {
-    if (pkColumns.has(column.name)) column.primaryKey = true;
+function applyTableConstraint(
+  { table, primaryKey }: TableDefinition,
+  item: string,
+  maskedItem: string,
+): boolean {
+  const prefix = CONSTRAINT_PREFIX.exec(maskedItem)?.[0].length ?? 0;
+  const clause = item.slice(prefix);
+  const maskedClause = maskedItem.slice(prefix);
+
+  if (/^PRIMARY\s+KEY/i.test(maskedClause)) {
+    primaryKey.push(...columnList(clause, maskedClause));
+    return true;
   }
-  return table;
+  if (/^FOREIGN\s+KEY/i.test(maskedClause)) {
+    const fk = parseTableForeignKey(clause, maskedClause);
+    if (fk) table.foreignKeys.push(fk);
+    return true;
+  }
+  return /^(?:UNIQUE|CHECK|PRIMARY)\b/i.test(maskedClause) || INDEX_DEFINITION.test(maskedClause);
 }
 
 function columnList(clause: string, maskedClause: string): string[] {
@@ -328,7 +534,7 @@ function parseTableForeignKey(clause: string, maskedClause: string): RawForeignK
   const cols = columnList(clause, maskedClause);
   // Match REFERENCES on the masked clause so a column literally named
   // "REFERENCES" can't be mistaken for the keyword; slice the real target name.
-  const ref = new RegExp(`REFERENCES\\s+(${ID})`, "id").exec(maskedClause);
+  const ref = new RegExp(`REFERENCES\\s+(${ID})`, "idu").exec(maskedClause);
   if (!cols.length || !ref) return null;
   return { columns: cols, referencedTable: unquote(sliceGroup(clause, ref, 1)) };
 }
@@ -340,7 +546,7 @@ interface ParsedColumn {
 }
 
 function parseColumnDefinition(item: string, maskedItem: string): ParsedColumn | null {
-  const nameMatch = new RegExp(`^(${ID})\\s+(.*)$`, "is").exec(item);
+  const nameMatch = new RegExp(`^(${ID})\\s+(.*)$`, "isu").exec(item);
   if (!nameMatch) return null;
   const name = unquote(nameMatch[1]);
   const rest = nameMatch[2];
@@ -354,21 +560,23 @@ function parseColumnDefinition(item: string, maskedItem: string): ParsedColumn |
   // like `timestamp without time zone` / `double precision` intact while not
   // absorbing `NOT NULL` / `PRIMARY KEY` / `REFERENCES ...` into the type.
   const kw = COLUMN_CONSTRAINT_KEYWORD.exec(maskedRest);
-  const type = (kw ? rest.slice(0, kw.index) : rest).trim() || rest.trim().split(/\s+/)[0];
+  const type = (
+    (kw ? rest.slice(0, kw.index) : rest).trim() || rest.trim().split(/\s+/)[0]
+  ).replace(/^\[([^\]]+)\]/, "$1");
 
   const nullable = !/\bNOT\s+NULL\b/i.test(maskedRest);
   const primaryKey = /\bPRIMARY\s+KEY\b/i.test(maskedRest);
 
   // Comment value is read from the real text (the literal content matters here).
-  const commentMatch = /\bCOMMENT\s+'((?:[^']|'')*)'/i.exec(rest);
-  const comment = commentMatch ? commentMatch[1].replace(/''/g, "'") : null;
+  const commentMatch = /\bCOMMENT\s+('\s*')/di.exec(maskedRest);
+  const comment = commentMatch ? literalValue(sliceGroup(rest, commentMatch, 1)) : null;
 
   let foreignKey: RawForeignKey | null = null;
   // Match on the masked rest (so `references` inside a literal is inert) but
   // slice the real referenced name from `rest` by index — a quoted/bracketed
   // table name is blanked in the masked copy, so reading the capture directly
   // would yield whitespace.
-  const refMatch = new RegExp(`\\bREFERENCES\\s+(${ID})`, "id").exec(maskedRest);
+  const refMatch = new RegExp(`\\bREFERENCES\\s+(${ID})`, "idu").exec(maskedRest);
   if (refMatch) {
     foreignKey = { columns: [name], referencedTable: unquote(sliceGroup(rest, refMatch, 1)) };
   }
@@ -383,38 +591,53 @@ function parseColumnDefinition(item: string, maskedItem: string): ParsedColumn |
 function applyAlterStatements(
   cleaned: string,
   masked: string,
-  tables: Map<string, RawTable>,
-): void {
-  const cols = (match: RegExpExecArray): string[] => {
-    const span = match.indices?.[2];
-    if (!span) return [];
-    return splitColumnNames(cleaned.slice(span[0], span[1]), masked.slice(span[0], span[1]));
-  };
-
+  findTable: (name: string) => TableDefinition | undefined,
+): number {
   const re = new RegExp(
-    `ALTER\\s+TABLE\\s+(?:ONLY\\s+)?(${ID})\\s+ADD\\s+(?:CONSTRAINT\\s+\\S+\\s+)?` +
-      `FOREIGN\\s+KEY\\s*\\(([^)]+)\\)\\s*REFERENCES\\s+(${ID})`,
-    "gid",
+    `\\bALTER\\s+TABLE\\s+(?:IF\\s+EXISTS\\s+)?(?:ONLY\\s+)?(${ID})(?=\\s)`,
+    "gidu",
   );
-  for (const match of masked.matchAll(re)) {
-    const table = tables.get(unquote(sliceGroup(cleaned, match, 1)));
-    if (!table) continue;
-    table.foreignKeys.push({
-      columns: cols(match),
-      referencedTable: unquote(sliceGroup(cleaned, match, 3)),
-    });
-  }
-
-  const pkRe = new RegExp(
-    `ALTER\\s+TABLE\\s+(?:ONLY\\s+)?(${ID})\\s+ADD\\s+(?:CONSTRAINT\\s+\\S+\\s+)?PRIMARY\\s+KEY\\s*\\(([^)]+)\\)`,
-    "gid",
-  );
-  for (const match of masked.matchAll(pkRe)) {
-    const table = tables.get(unquote(sliceGroup(cleaned, match, 1)));
-    if (!table) continue;
-    const pkCols = new Set(cols(match));
-    for (const column of table.columns) {
-      if (pkCols.has(column.name)) column.primaryKey = true;
+  const statements = [...masked.matchAll(re)];
+  const columnNames = new Map<RawTable, Set<string>>();
+  const addColumn = (target: TableDefinition, item: string, maskedItem: string) => {
+    const added = parseColumnDefinition(item, maskedItem);
+    if (!added) return;
+    const { table, primaryKey } = target;
+    const names = columnNames.get(table) ?? new Set(table.columns.map((c) => c.name));
+    columnNames.set(table, names);
+    if (!names.has(added.column.name)) {
+      names.add(added.column.name);
+      table.columns.push(added.column);
     }
-  }
+    if (added.primaryKey) primaryKey.push(added.column.name);
+    if (added.foreignKey) table.foreignKeys.push(added.foreignKey);
+  };
+  let lost = 0;
+  statements.forEach((match, n) => {
+    const name = unquote(sliceGroup(cleaned, match, 1));
+    const start = match.index + match[0].length;
+    const maskedRest = masked.slice(start, statements[n + 1]?.index).split(";", 1)[0];
+    const rest = cleaned.slice(start, start + maskedRest.length);
+
+    const target = findTable(name) ?? {
+      table: { name, comment: null, columns: [], foreignKeys: [] },
+      primaryKey: [],
+    };
+    let adding = false;
+    for (const [s, e] of topLevelSpans(maskedRest)) {
+      const item = rest.slice(s, e).trim();
+      const maskedItem = maskedRest.slice(s, e).trim();
+      const add = /^(?:WITH\s+(?:NO)?CHECK\s+)?ADD\s+/i.exec(maskedItem)?.[0].length;
+      adding =
+        add !== undefined || (adding && /^(?:CONSTRAINT|PRIMARY|FOREIGN)\b/i.test(maskedItem));
+      if (!adding) continue;
+      const clause = item.slice(add ?? 0);
+      const maskedClause = maskedItem.slice(add ?? 0);
+      if (applyTableConstraint(target, clause, maskedClause)) continue;
+      const column = /^COLUMN\s+(?:IF\s+NOT\s+EXISTS\s+)?/i.exec(maskedClause)?.[0].length;
+      if (column) addColumn(target, clause.slice(column), maskedClause.slice(column));
+    }
+    if (!findTable(name)) lost += target.table.foreignKeys.length;
+  });
+  return lost;
 }
