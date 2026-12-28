@@ -173,6 +173,64 @@ CREATE TABLE posts (user_id int REFERENCES dbo.users(id));`;
     expect(draw(sql)).toEqual({ names: ["users", "posts"], lines: ["posts>users"], warnings: [] });
   });
 
+  it("does not take an unbracketed SQL Server USE for a schema either", () => {
+    const sql = `USE shop
+GO
+CREATE TABLE users (id int)
+GO
+CREATE TABLE posts (user_id int REFERENCES dbo.users(id))
+GO
+ALTER TABLE dbo.users ADD PRIMARY KEY (id)
+GO`;
+    expect(draw(sql)).toEqual({ names: ["users", "posts"], lines: ["posts>users"], warnings: [] });
+    expect(columnsOf(sql)[0]).toEqual(["", "users", "id*", ""]);
+  });
+
+  it("prefers the current schema to a table read before the schema was set", () => {
+    const sql = `
+      CREATE TABLE users (id int);
+      SET search_path TO app;
+      CREATE TABLE users (id int);
+      CREATE TABLE posts (user_id int REFERENCES users);
+      ALTER TABLE users ADD PRIMARY KEY (id);
+    `;
+    expect(columnsOf(sql).map(([schema, name, columns]) => [schema, name, columns])).toEqual([
+      ["", "users", "id"],
+      ["app", "users", "id*"],
+      ["app", "posts", "user_id"],
+    ]);
+    expect(draw(sql).lines).toEqual(["posts>app.users"]);
+  });
+
+  it("keeps a public reference on the table without a schema", () => {
+    const { lines } = draw(`
+      CREATE TABLE users (id int);
+      SET search_path TO app;
+      CREATE TABLE users (id int);
+      CREATE TABLE posts (user_id int REFERENCES public.users);
+    `);
+    expect(lines).toEqual(["posts>users"]);
+  });
+
+  it.each(["RESET search_path;", "RESET ALL;", "SET search_path TO DEFAULT;"])(
+    "leaves the schema behind after %s",
+    (statement) => {
+      const sql = `
+        SET search_path TO app;
+        CREATE TABLE a (id int);
+        ${statement}
+        CREATE TABLE users (id int);
+        CREATE TABLE posts (user_id int REFERENCES public.users);
+      `;
+      expect(draw(sql).lines).toEqual(["posts>users"]);
+    },
+  );
+
+  it("ignores a schema name longer than any database allows", () => {
+    const sql = `SET search_path TO ${"a".repeat(200)}; CREATE TABLE users (id int);`;
+    expect(columnsOf(sql)).toEqual([["", "users", "id", ""]]);
+  });
+
   it("parses one schema per tenant in linear time", () => {
     const sql = Array.from(
       { length: 16_000 },

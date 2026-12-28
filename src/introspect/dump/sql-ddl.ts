@@ -21,7 +21,7 @@ export function parseSqlDdl(sql: string): RawSchema {
   const { cleaned, masked, unclosed } = scan(sql);
   const tables = new Map<string, TableDefinition>();
 
-  const schemaAt = currentSchemas(cleaned, masked);
+  const schemaAt = currentSchemas(sql, cleaned, masked);
   const created = findCreateTables(cleaned, masked, schemaAt);
   for (const { reference, body, maskedBody, comment } of created) {
     const definition = parseTableBody(reference, body, maskedBody);
@@ -53,15 +53,21 @@ export function parseSqlDdl(sql: string): RawSchema {
 type SchemaAt = (position: number) => string | undefined;
 
 const SCHEMA_SWITCH =
-  /(?<=^|;)\s*(?:USE\s+(`[^`]*`|\w+)\s*(?=;)|SET\s+(?:(?:SESSION|LOCAL)\s+)?search_path(?:\s*=|\s+TO\b)([^;]*))/dgi;
+  /(?<=^|;)\s*(?:USE\s+(`[^`]*`|\w+)\s*(?=;)|SET\s+(?:(?:SESSION|LOCAL)\s+)?search_path(?:\s*=|\s+TO\b)([^;]*)|RESET\s+(?:search_path|ALL)\b)/dgi;
+const BATCH_SEPARATOR_LINE = /^GO[ \t]*\r?$/im;
+const LONGEST_SCHEMA_NAME = 128;
 
-function currentSchemas(cleaned: string, masked: string): SchemaAt {
-  const switches = [...masked.matchAll(SCHEMA_SWITCH)].map((match) => ({
-    position: match.index,
-    schema: match[1]
-      ? unwrapQuotes(sliceGroup(cleaned, match, 1))
-      : firstSearchPathSchema(sliceGroup(cleaned, match, 2)),
-  }));
+function currentSchemas(sql: string, cleaned: string, masked: string): SchemaAt {
+  const useNamesDatabase = BATCH_SEPARATOR_LINE.test(sql);
+  const switches = [...masked.matchAll(SCHEMA_SWITCH)]
+    .filter((match) => !(match[1] && useNamesDatabase))
+    .map((match) => {
+      const named = match[1]
+        ? unwrapQuotes(sliceGroup(cleaned, match, 1))
+        : firstSearchPathSchema(sliceGroup(cleaned, match, 2));
+      const schema = named && named.length <= LONGEST_SCHEMA_NAME ? named : undefined;
+      return { position: match.index, schema };
+    });
   return (position) => {
     let low = 0;
     let high = switches.length;
@@ -136,18 +142,22 @@ function resolveKeys({ table, primaryKey }: TableDefinition, findTable: FindDefi
     .map((fk) => {
       const written = { schema: fk.referencedSchema, name: fk.referencedTable };
       const target = findTable(written, table.schema)?.table ?? written;
+      const columns = fk.columns.map((name) => findColumn(name)?.name ?? name);
       return {
-        columns: fk.columns.map((name) => findColumn(name)?.name ?? name),
-        referencedSchema: target.schema,
-        referencedTable: target.name,
+        key: JSON.stringify([[...columns].sort(), target.schema, target.name]),
+        foreignKey: {
+          columns,
+          referencedSchema: target.schema ?? written.schema,
+          referencedTable: target.name,
+        },
       };
     })
-    .filter((fk) => {
-      const key = JSON.stringify([[...fk.columns].sort(), fk.referencedSchema, fk.referencedTable]);
+    .filter(({ key }) => {
       if (seen.has(key)) return false;
       seen.add(key);
       return true;
-    });
+    })
+    .map(({ foreignKey }) => foreignKey);
 }
 
 /**

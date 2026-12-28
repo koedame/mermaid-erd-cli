@@ -37,8 +37,8 @@ function tableIndex<T extends TableName>(
       return inSchema(schema) ?? unqualified;
     }
     return (
-      inSchema("") ??
       (fromSchema ? inSchema(fromSchema) : undefined) ??
+      inSchema("") ??
       inSchema("public") ??
       inSchema("dbo") ??
       only(byName.get(spell(reference.name)))
