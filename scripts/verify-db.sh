@@ -8,8 +8,9 @@ PG=merd-verify-pg
 MY=merd-verify-mysql
 FAIL=0
 
+OUT="$(mktemp -d)"
 cleanup() { docker rm -f -v "$PG" "$MY" >/dev/null 2>&1 || true; }
-trap cleanup EXIT
+trap 'cleanup; rm -rf "$OUT"' EXIT
 cleanup
 
 check() { # <file> <pattern> <label>
@@ -71,10 +72,8 @@ docker run -d --name "$PG" -e POSTGRES_PASSWORD=pass -e POSTGRES_DB=appdb -p 554
 until docker exec "$PG" pg_isready -U postgres -d appdb >/dev/null 2>&1; do sleep 2; done
 sleep 2
 echo "$PG_SQL" | docker exec -i "$PG" psql -U postgres -d appdb >/dev/null
-PGMMD=/tmp/merd-pg/erd.mmd
-rm -f "$PGMMD"
-PGERR=/tmp/merd-pg/stderr.log
-mkdir -p /tmp/merd-pg
+PGMMD="$OUT/pg.mmd"
+PGERR="$OUT/pg.log"
 node dist/cli.js --db "postgres://postgres:pass@localhost:55432/appdb" --format mermaid --out "$PGMMD" 2>"$PGERR"
 cat "$PGERR" >&2
 check "$PGMMD" '"teams" ||--o{ "users" :' "mandatory FK teams->users"
@@ -111,10 +110,8 @@ const mysql = require("mysql2/promise");
 })();
 '
 echo "$MY_SQL" | docker exec -i "$MY" mysql -uroot -ppass appdb 2>/dev/null
-MYMMD=/tmp/merd-my/erd.mmd
-rm -f "$MYMMD"
-MYERR=/tmp/merd-my/stderr.log
-mkdir -p /tmp/merd-my
+MYMMD="$OUT/my.mmd"
+MYERR="$OUT/my.log"
 node dist/cli.js --db "mysql://root:pass@localhost:33060/appdb?allowPublicKeyRetrieval=true" --format mermaid --out "$MYMMD" 2>"$MYERR"
 cat "$MYERR" >&2
 check "$MYMMD" '"teams" ||--o{ "users" :' "mandatory FK teams->users"

@@ -20,7 +20,7 @@ const columnsOf = (source: string, name: string) =>
     .tables.find((t) => t.name === name)!
     .columns.map((c) => [c.name, c.type, c.primaryKey]);
 
-describe("parseRailsSchema が schema.rb の形を読む", () => {
+describe("parseRailsSchema reads the shapes schema.rb uses", () => {
   it.each([
     ["purchases", "courses", "course_id", "course"],
     ["answers", "responses", "response_id", "response"],
@@ -33,7 +33,7 @@ describe("parseRailsSchema が schema.rb の形を読む", () => {
     ["reports", "analyses", "analysis_id", "analysis"],
     ["posts", "auth.users", "user_id", "user"],
   ])(
-    "%s から %s への add_foreign_key に column が無いとき、実在する %s に FK が付き線が必須になること",
+    "add_foreign_key from %s to %s without column: marks the existing %s",
     (child, parent, column, association) => {
       const schema = parseRailsSchema(referencing(child, parent, column));
       expect(schema.warnings).toEqual([]);
@@ -46,7 +46,7 @@ describe("parseRailsSchema が schema.rb の形を読む", () => {
     },
   );
 
-  it("add_foreign_key に合う列がどこにも無いとき、列を足さずに警告すること", () => {
+  it("warns and adds no column when no column matches add_foreign_key", () => {
     const source = referencing("pets", "people", "owner_id");
     expect(parseRailsSchema(source).warnings).toEqual([
       'the foreign key from "pets" to "people" matches no column (expected person_id).',
@@ -54,7 +54,7 @@ describe("parseRailsSchema が schema.rb の形を読む", () => {
     expect(columnsOf(source, "pets").map((c) => c[0])).toEqual(["id", "owner_id"]);
   });
 
-  it("primary_key が配列のとき、id を足さず書かれた列を主キーにすること", () => {
+  it("uses the listed columns as the key, without adding id, for an array primary_key", () => {
     const source = dump(`
   create_table "line_items", primary_key: ["shop_id", "id"] do |t|
     t.bigint "shop_id", null: false
@@ -68,7 +68,7 @@ describe("parseRailsSchema が schema.rb の形を読む", () => {
     ]);
   });
 
-  it("複合の外部キーに column が無いとき、主キーの並びに合う列を選ぶこと", () => {
+  it("picks the columns matching a composite primary_key when column: is absent", () => {
     const [notes] = parseRailsSchema(
       dump(`
   create_table "notes" do |t|
@@ -83,7 +83,7 @@ describe("parseRailsSchema が schema.rb の形を読む", () => {
     ]);
   });
 
-  it("t.unique_constraint と t.exclusion_constraint があるとき、列にしないこと", () => {
+  it("does not turn t.*_constraint lines into columns", () => {
     const source = dump(`
   create_table "shops" do |t|
     t.unique_constraint ["shop_id", "id"], name: "uniq"
@@ -93,7 +93,7 @@ describe("parseRailsSchema が schema.rb の形を読む", () => {
     expect(columnsOf(source, "shops")).toEqual([["id", "bigint", true]]);
   });
 
-  it("コメントにアポストロフィや引用符があるとき、最後まで読むこと", () => {
+  it("reads a comment with apostrophes and quotes to its end", () => {
     const [users] = parseRailsSchema(
       dump(`
   create_table "users", comment: "the \\"main\\" users' table" do |t|
@@ -104,7 +104,7 @@ describe("parseRailsSchema が schema.rb の形を読む", () => {
     expect(users.columns[1].comment).toBe("User's name");
   });
 
-  it("id がハッシュのとき、その型とコメントを読み、表のコメントと取り違えないこと", () => {
+  it("takes the type and comment of an id: hash without confusing them with the table's", () => {
     const [users] = parseRailsSchema(
       dump(`
   create_table "users", id: { type: :string, limit: 36, comment: "ulid" }, comment: "members" do |t|
@@ -116,7 +116,7 @@ describe("parseRailsSchema が schema.rb の形を読む", () => {
     expect(users.comment).toBe("members");
   });
 
-  it("t.references の参照先が不規則な複数形のとき、実在する表につなぐこと", () => {
+  it("points t.references at the existing table when its plural is irregular", () => {
     const tables = parseRailsSchema(
       dump(`
   create_table "people" do |t|
@@ -129,7 +129,7 @@ describe("parseRailsSchema が schema.rb の形を読む", () => {
     expect(tables[1].foreignKeys).toEqual([{ columns: ["person_id"], referencedTable: "people" }]);
   });
 
-  it("同じ列に t.references と add_foreign_key があるとき、add_foreign_key の参照先を使うこと", () => {
+  it("prefers add_foreign_key over t.references on the same column", () => {
     const tables = parseRailsSchema(
       dump(`
   create_table "books" do |t|
@@ -144,7 +144,7 @@ describe("parseRailsSchema が schema.rb の形を読む", () => {
     expect(tables[0].foreignKeys).toEqual([{ columns: ["author_id"], referencedTable: "people" }]);
   });
 
-  it("古い :key => value の書き方のとき、id の列を足さないこと", () => {
+  it("adds no id column for the older :key => value syntax", () => {
     const source = dump(`
   create_table "links", :id => false, :force => true do |t|
     t.string "url", :null => false

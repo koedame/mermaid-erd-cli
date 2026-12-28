@@ -39,8 +39,8 @@ const build = (tables: RawTable[], ignoreTables?: string[]) => {
   };
 };
 
-describe("スキーマが違う同名の表を区別する", () => {
-  it("auth.users と public.users があるとき、両方が出て線が正しい表につながること", () => {
+describe("same-named tables of different schemas", () => {
+  it("shows both auth.users and public.users and links each reference to the right one", () => {
     expect(
       build([
         table("auth", "users"),
@@ -61,11 +61,11 @@ describe("スキーマが違う同名の表を区別する", () => {
     });
   });
 
-  it("同名の表が無いとき、スキーマ名を付けないこと", () => {
+  it("leaves the schema off a name that is not shared", () => {
     expect(build([table("public", "users")]).names).toEqual([["users", "users"]]);
   });
 
-  it("参照先が読んでいないスキーマの表のとき、同名の表につながず本数を警告すること", () => {
+  it("draws no line to a same-named table and warns when the referenced schema was not read", () => {
     const { lines, warnings } = build([
       table("public", "users"),
       table("public", "posts", [["user_id", "users", "auth"]]),
@@ -74,7 +74,7 @@ describe("スキーマが違う同名の表を区別する", () => {
     expect(warnings).toEqual([expect.stringMatching(/^1 foreign key\(s\) refer to a table/)]);
   });
 
-  it("除外した表への参照のとき、線を引かず警告もしないこと", () => {
+  it("draws no line and does not warn for a reference to an ignored table", () => {
     const tables = [table(null, "users"), table(null, "posts", [["user_id", "users"]])];
     expect(build(tables, ["^users$"])).toEqual({
       names: [["posts", "posts"]],
@@ -83,12 +83,12 @@ describe("スキーマが違う同名の表を区別する", () => {
     });
   });
 
-  it("スキーマを書かない表を public 付きで参照するとき、線を引くこと", () => {
+  it("links a public-qualified reference to a table defined without a schema", () => {
     const tables = [table(null, "users"), table(null, "posts", [["user_id", "users", "public"]])];
     expect(build(tables).lines).toEqual(["posts>users"]);
   });
 
-  it("スキーマを書かない参照のとき、参照元と同じスキーマの表を選ぶこと", () => {
+  it("resolves an unqualified reference within the referring table's schema", () => {
     const tables = [
       table("app", "users"),
       table("other", "users"),
@@ -97,7 +97,7 @@ describe("スキーマが違う同名の表を区別する", () => {
     expect(build(tables).lines).toEqual(["posts>app.users"]);
   });
 
-  it("参照の大文字小文字が定義と違うとき、1 つに決まる表につなぐこと", () => {
+  it("resolves a reference that differs only in case when one table matches", () => {
     const tables = [table(null, "Users"), table(null, "p", [["uid", "users"]])];
     expect(build(tables).lines).toEqual(["p>Users"]);
   });
