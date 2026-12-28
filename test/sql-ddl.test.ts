@@ -549,6 +549,22 @@ CREATE TABLE b (id int);`),
     });
   });
 
+  it("行データに MySQL の書き方と同じ値があるとき、データの中身を表として読まないこと", () => {
+    expect(
+      shape(`CREATE TABLE users (id int);
+CREATE TABLE t (v text);
+INSERT INTO t VALUES(') ENGINE=InnoDB');
+INSERT INTO t VALUES('x\\');
+INSERT INTO t VALUES('CREATE TABLE users (fake int); -- ');`),
+    ).toEqual({
+      tables: {
+        users: { columns: ["id"], pk: [], fk: [] },
+        t: { columns: ["v"], pk: [], fk: [] },
+      },
+      warnings: [],
+    });
+  });
+
   it("SQL Server の表の中に INDEX があるとき、列にしないこと", () => {
     expect(
       shape(

@@ -167,9 +167,8 @@ const QUOTE_CLOSE: Record<string, string> = { "'": "'", '"': '"', "`": "`", "[":
 
 const MYSQL_DUMP =
   /^-- (?:MySQL|MariaDB) dump|^-- phpMyAdmin|\)\s*ENGINE\s*=\s*(?:InnoDB|MyISAM|MEMORY|Aria)\b|^\)\s*DEFAULT\s+(?:CHARSET|CHARACTER\s+SET)\b/im;
-const PG_DUMP = /^-- PostgreSQL database (?:cluster )?dump/m;
-const BACKTICK_STATEMENT =
-  /^[ \t]*(?:CREATE\s+TABLE|ALTER\s+TABLE|INSERT\s+INTO)\s+(?:IF\s+NOT\s+EXISTS\s+)?`/im;
+const FIRST_DATA_STATEMENT = /^[ \t]*(?:INSERT\s+INTO|COPY)\s/im;
+const BACKTICK_STATEMENT = /^[ \t]*(?:CREATE|ALTER)\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?`/im;
 const MYSQL_ONLY_SYNTAX = /\bAUTO_INCREMENT\b|\p{L}\\'\p{L}/iu;
 const BACKSLASH_ESCAPES: Record<string, string> = {
   n: "\n",
@@ -214,10 +213,16 @@ function dollarTagFinder(sql: string): (tag: string, from: number) => number {
   };
 }
 
+function isMysql(sql: string): boolean {
+  const firstData = sql.search(FIRST_DATA_STATEMENT);
+  const schema = firstData === -1 ? sql : sql.slice(0, firstData);
+  return (
+    MYSQL_DUMP.test(schema) || (BACKTICK_STATEMENT.test(schema) && MYSQL_ONLY_SYNTAX.test(schema))
+  );
+}
+
 function scan(sql: string): ScannedSql {
-  const mysql =
-    !PG_DUMP.test(sql) &&
-    (MYSQL_DUMP.test(sql) || (BACKTICK_STATEMENT.test(sql) && MYSQL_ONLY_SYNTAX.test(sql)));
+  const mysql = isMysql(sql);
   const findDollarTag = dollarTagFinder(sql);
   let doBlockTag: string | undefined;
   let noCommentEnd = false;
