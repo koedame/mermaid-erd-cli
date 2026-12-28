@@ -549,13 +549,18 @@ CREATE TABLE b (id int);`),
     });
   });
 
-  it("行データに MySQL の書き方と同じ値があるとき、データの中身を表として読まないこと", () => {
+  it.each([
+    "INSERT INTO t VALUES",
+    "INSERT [dbo].[t] ([v]) VALUES",
+    "REPLACE t VALUES",
+    "UPDATE t SET v =",
+  ])("%s の値に MySQL の書き方と同じ文字があるとき、値の中身を表として読まないこと", (write) => {
     expect(
       shape(`CREATE TABLE users (id int);
 CREATE TABLE t (v text);
-INSERT INTO t VALUES(') ENGINE=InnoDB');
-INSERT INTO t VALUES('x\\');
-INSERT INTO t VALUES('CREATE TABLE users (fake int); -- ');`),
+${write}(') ENGINE=InnoDB');
+${write}('x\\');
+${write}('CREATE TABLE users (fake int); -- ');`),
     ).toEqual({
       tables: {
         users: { columns: ["id"], pk: [], fk: [] },
