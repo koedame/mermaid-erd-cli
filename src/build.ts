@@ -12,30 +12,36 @@ export interface BuildOptions {
   ignoreTables?: string[];
 }
 
-/**
- * Mermaid attribute types must be a single bareword token. DB types such as
- * `character varying(255)` or `timestamp without time zone` contain spaces
- * that break the `erDiagram` grammar, so collapse whitespace to underscores
- * and drop characters outside the set Mermaid accepts for a type.
- */
 function sanitizeType(type: string): string {
-  return (
-    type
-      .trim()
-      .replace(/\s+/g, "_")
-      .replace(/[^A-Za-z0-9_()[\]]/g, "") || "unknown"
-  );
+  const word = type
+    .trim()
+    .replace(/\s*,\s*/g, ",")
+    .replace(/\s+/g, "_")
+    .replace(/[^A-Za-z0-9_()[\],]/g, "_");
+  return attributeWord(word || "unknown");
 }
 
-/**
- * Entity and attribute names in `erDiagram` must be barewords. Database
- * identifiers can legally contain spaces, quotes, and punctuation (quoted
- * identifiers), which would break the diagram, so map anything outside
- * `[A-Za-z0-9_]` to `_`. Done here so both the HTML viewer and the raw
- * `renderMermaid` output consume already-safe names.
- */
-function sanitizeIdentifier(name: string): string {
-  return name.replace(/[^A-Za-z0-9_]/g, "_") || "_";
+function entityNames(tables: RawTable[]): Map<string, string> {
+  const safe = (name: string) => name.replace(/[^\p{L}\p{M}\p{N}_-]/gu, "_") || "_";
+  const taken = new Set(tables.map((t) => t.name).filter((name) => safe(name) === name));
+  const names = new Map<string, string>();
+  for (const { name } of tables) {
+    let id = safe(name);
+    if (id !== name) {
+      for (let n = 2; taken.has(id); n++) id = `${safe(name)}_${n}`;
+      taken.add(id);
+    }
+    names.set(name, id);
+  }
+  return names;
+}
+
+function attributeName(name: string): string {
+  return attributeWord(name.replace(/[^\p{L}\p{M}\p{N}_]|[\u0080-\u00bf]/gu, "_") || "_");
+}
+
+function attributeWord(word: string): string {
+  return /^(?:[\d()[\],]|(?:pk|fk|uk)\b)/i.test(word) ? `_${word}` : word;
 }
 
 /**
@@ -72,12 +78,12 @@ export function buildSchemaData(schema: RawSchema, options: BuildOptions = {}): 
   const isIgnored = (name: string) => patterns.some((re) => re.test(name));
 
   const tables = schema.tables.filter((t) => !isIgnored(t.name));
-  const kept = new Set(tables.map((t) => t.name));
+  const names = entityNames(tables);
 
   const models: SchemaModel[] = tables.map((table) => ({
     TableName: sanitizeText(table.name),
     TableComment: sanitizeText(table.comment ?? ""),
-    ModelName: sanitizeIdentifier(table.name),
+    ModelName: names.get(table.name) ?? table.name,
     IsModelExist: true,
     Columns: buildColumns(table),
   }));
@@ -87,7 +93,9 @@ export function buildSchemaData(schema: RawSchema, options: BuildOptions = {}): 
     for (const fk of table.foreignKeys) {
       // Skip edges that would dangle: the referenced table was filtered out
       // (or never introspected), so the diagram would show an orphan node.
-      if (!kept.has(fk.referencedTable)) continue;
+      const referenced = names.get(fk.referencedTable);
+      const referencing = names.get(table.name);
+      if (referenced === undefined || referencing === undefined) continue;
 
       const fkColumns = new Set(fk.columns);
       const cols = table.columns.filter((c) => fkColumns.has(c.name));
@@ -97,10 +105,10 @@ export function buildSchemaData(schema: RawSchema, options: BuildOptions = {}): 
       const mandatory = cols.length > 0 && cols.every((c) => !c.nullable);
 
       relations.push({
-        LeftModelName: sanitizeIdentifier(fk.referencedTable),
+        LeftModelName: referenced,
         LeftValue: mandatory ? "||" : "|o",
         Line: "--",
-        RightModelName: sanitizeIdentifier(table.name),
+        RightModelName: referencing,
         RightValue: "o{",
         Comment: sanitizeText(relationComment(table.name, fk.columns)),
       });
@@ -127,11 +135,14 @@ function buildColumns(table: RawTable): SchemaColumn[] {
     let key: SchemaColumn["key"] = "";
     if (column.primaryKey) key = "PK";
     else if (fkColumns.has(column.name)) key = "FK";
+    const name = attributeName(column.name);
+    const renamed = name === `_${column.name}`;
+    const comment = [renamed ? `(${column.name})` : "", column.comment ?? ""].join(" ");
     return {
-      name: sanitizeIdentifier(column.name),
+      name,
       type: sanitizeType(column.type),
       key,
-      comment: sanitizeText(column.comment ?? ""),
+      comment: sanitizeText(comment),
     };
   });
 }

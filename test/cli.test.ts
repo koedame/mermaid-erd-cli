@@ -163,7 +163,7 @@ describe("CLI output", () => {
   it("streams Mermaid text to stdout by default for --format mermaid", async () => {
     const { stdout } = await mermaidErd(["--db", dbPath, "--format", "mermaid"]);
     expect(stdout.startsWith("erDiagram")).toBe(true);
-    expect(stdout).toContain("teams ||--o{ users");
+    expect(stdout).toContain('"teams" ||--o{ "users"');
   });
 
   it("keeps stdout free of log noise so it pipes cleanly", async () => {
