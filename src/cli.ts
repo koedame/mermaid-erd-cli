@@ -117,6 +117,7 @@ async function run(options: Options): Promise<void> {
     pgSchema: options.pgSchema,
   });
   const raw = await introspector.introspect();
+  for (const warning of raw.warnings ?? []) console.error(`warning: ${warning}`);
   const data = buildSchemaData(raw, { ignoreTables });
   const summary = `${data.Models.length} tables, ${data.Relations.length} relations`;
   if (data.Models.length === 0) {

@@ -22,6 +22,7 @@ export interface RawTable {
 
 export interface RawSchema {
   tables: RawTable[];
+  warnings?: string[];
 }
 
 /**

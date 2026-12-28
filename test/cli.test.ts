@@ -502,3 +502,19 @@ describe("CLI --serve", () => {
     expect(stderr).toContain("--port and --host only take effect with --serve");
   });
 });
+
+describe("--schema encodings", () => {
+  const sql = "\ufeffCREATE TABLE [dbo].[Users] ([Id] int NOT NULL PRIMARY KEY)\r\nGO\r\n";
+
+  it.each([
+    ["UTF-8 with a BOM", () => Buffer.from(sql, "utf8")],
+    ["UTF-16 LE", () => Buffer.from(sql, "utf16le")],
+    ["UTF-16 BE", () => Buffer.from(sql, "utf16le").swap16()],
+  ])("reads a SQL file saved as %s", async (name, encode) => {
+    const file = join(dir, `${name.replaceAll(" ", "-")}.sql`);
+    writeFileSync(file, encode());
+    const { stderr, stdout } = await mermaidErd(["--schema", file, "--format", "mermaid"]);
+    expect(stderr).toContain("1 tables");
+    expect(stdout).toContain('"Users"');
+  });
+});

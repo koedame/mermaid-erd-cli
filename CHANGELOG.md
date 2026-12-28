@@ -31,6 +31,18 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `numeric(10,2)` is no longer shown as `numeric(102)`, nor `enum('a','b')` as `enum(ab)`.
   Quote characters are left out of type names, and other characters Mermaid cannot read
   are written as `_`.
+- `--schema` with a SQL file now reads what mysqldump, Prisma, SQL Server, phpMyAdmin,
+  and a `pg_dump` with data write. Quoted constraint names no longer turn into a
+  `CONSTRAINT` column and hide the key, every `ADD` of one `ALTER TABLE` is read, and a
+  `--`, `\'`, or apostrophe in a string or in dumped rows no longer hides the tables
+  after it. Unquoted names may use any script, and UTF-16 files (what SQL Server
+  Management Studio and Windows PowerShell write) are read.
+- A SQL file keeps columns named `key` or `index`, `UNLOGGED` tables, and MySQL table
+  comments, nested `ARRAY[...]` defaults no longer hide the tables after them, and `ALTER TABLE ... ADD COLUMN` adds the column and its `REFERENCES` line.
+- Primary key columns in a SQL file count as `NOT NULL`, so a join table's relations are
+  mandatory, and a reference finds its table when only the letter case differs.
+- When a SQL file has tables, foreign keys, or a quote that could not be read, a warning
+  on stderr says so.
 
 ### Changed
 

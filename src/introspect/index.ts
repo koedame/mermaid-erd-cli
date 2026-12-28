@@ -21,7 +21,7 @@ export async function resolveIntrospector(opts: SourceOptions): Promise<Introspe
   }
 
   if (opts.schema) {
-    const content = await readFile(opts.schema, "utf8");
+    const content = decodeText(await readFile(opts.schema));
     const ext = extname(opts.schema).toLowerCase();
     if (ext === ".rb" || /ActiveRecord::Schema/.test(content)) {
       return new RailsSchemaIntrospector(content);
@@ -34,6 +34,12 @@ export async function resolveIntrospector(opts: SourceOptions): Promise<Introspe
   }
 
   throw new Error("No source provided. Pass --db <url> or --schema <file>.");
+}
+
+function decodeText(bytes: Buffer): string {
+  const bom = bytes.subarray(0, 2).toString("hex");
+  const encoding = bom === "fffe" ? "utf-16le" : bom === "feff" ? "utf-16be" : "utf-8";
+  return new TextDecoder(encoding).decode(bytes);
 }
 
 function introspectorForUrl(url: string, pgSchema?: string): Introspector {
