@@ -14,6 +14,7 @@ export interface BuildOptions {
 
 function sanitizeType(type: string): string {
   const word = type
+    .replace(/["'`]/g, "")
     .trim()
     .replace(/\s*,\s*/g, ",")
     .replace(/\s+/g, "_")
@@ -36,8 +37,8 @@ function entityNames(tables: RawTable[]): Map<string, string> {
   return names;
 }
 
-function attributeName(name: string): string {
-  return attributeWord(name.replace(/[^\p{L}\p{M}\p{N}_]|[\u0080-\u00bf]/gu, "_") || "_");
+function attributeChars(name: string): string {
+  return name.replace(/[^\p{L}\p{M}\p{N}_]|[\u0080-\u00bf]/gu, "_") || "_";
 }
 
 function attributeWord(word: string): string {
@@ -135,8 +136,9 @@ function buildColumns(table: RawTable): SchemaColumn[] {
     let key: SchemaColumn["key"] = "";
     if (column.primaryKey) key = "PK";
     else if (fkColumns.has(column.name)) key = "FK";
-    const name = attributeName(column.name);
-    const renamed = name === `_${column.name}`;
+    const chars = attributeChars(column.name);
+    const name = attributeWord(chars);
+    const renamed = name !== chars;
     const comment = [renamed ? `(${column.name})` : "", column.comment ?? ""].join(" ");
     return {
       name,

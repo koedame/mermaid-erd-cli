@@ -112,6 +112,8 @@ describe("出力した erDiagram を同梱の Mermaid で読む", () => {
           ["pk", "int"],
           ["fk番号", "int"],
           ["pk_id", "int"],
+          ["2fa-secret", "int"],
+          ["first name", "int"],
           ["name", "int"],
         ]),
       ],
@@ -121,6 +123,8 @@ describe("出力した erDiagram を同梱の Mermaid で読む", () => {
       ["_pk", "(pk)"],
       ["_fk番号", "(fk番号)"],
       ["pk_id", ""],
+      ["_2fa_secret", "(2fa-secret)"],
+      ["first_name", ""],
       ["name", ""],
     ]);
   });
@@ -128,7 +132,11 @@ describe("出力した erDiagram を同梱の Mermaid で読む", () => {
   it.each([
     ["numeric(10,2)", "numeric(10,2)"],
     ["decimal(10, 2)[]", "decimal(10,2)[]"],
-    ["enum('a','b')", "enum(_a_,_b_)"],
+    ["enum('a','b')", "enum(a,b)"],
+    ["enum('in progress','done')", "enum(in_progress,done)"],
+    ['"UserRole"', "UserRole"],
+    ['public."UserRole"', "public_UserRole"],
+    ["`2d`", "_2d"],
     ["character varying(255)", "character_varying(255)"],
     ["[int]", "_[int]"],
     ["2d", "_2d"],
