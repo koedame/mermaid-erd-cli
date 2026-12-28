@@ -159,6 +159,20 @@ describe("--config", () => {
   });
 });
 
+describe("warnings on stderr", () => {
+  it("prints control characters from the input as visible escapes", async () => {
+    const file = join(dir, "control-chars.rb");
+    writeFileSync(
+      file,
+      'ActiveRecord::Schema[7.1].define do\n  add_foreign_key "\\u{1b}]52;x\\u{9b}", "y\\n::error::z"\nend\n',
+    );
+    const { stderr } = await mermaidErd(["--schema", file, "--format", "mermaid"]);
+    expect(stderr).toContain("\\u{1b}]52;x\\u{9b}");
+    expect(stderr).toContain("y\\u{a}::error::z");
+    expect(stderr).not.toMatch(/[^\P{Cc}\n]/u);
+  });
+});
+
 describe("CLI output", () => {
   it("streams Mermaid text to stdout by default for --format mermaid", async () => {
     const { stdout } = await mermaidErd(["--db", dbPath, "--format", "mermaid"]);
