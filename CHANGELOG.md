@@ -41,6 +41,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   references left out is printed to stderr.
 - PostgreSQL partitioned tables are drawn once, as the parent with its foreign keys,
   instead of one box per partition.
+- `--schema` with a SQL file keeps same-named tables of different schemas or databases
+  (`auth.users` and `public.users`). One used to replace the others, and lines led to the
+  wrong table. A reference to a schema the file does not define draws no line, and the
+  number of such references is printed to stderr.
 - `--schema` with a SQL file now reads what mysqldump, Prisma, SQL Server, phpMyAdmin,
   and a `pg_dump` with data write. Quoted constraint names no longer turn into a
   `CONSTRAINT` column and hide the key, every `ADD` of one `ALTER TABLE` is read, and a

@@ -7,6 +7,10 @@ export type TableLookup<T> = (reference: TableName, fromSchema?: string | null) 
 
 const DEFAULT_SCHEMAS = new Set(["public", "dbo"]);
 
+export function isDefaultSchema(schema: string): boolean {
+  return DEFAULT_SCHEMAS.has(schema.toLowerCase());
+}
+
 export function tableLookup<T extends TableName>(tables: T[]): TableLookup<T> {
   const byName = new Map<string, T[]>();
   for (const table of tables) {
@@ -24,7 +28,7 @@ export function tableLookup<T extends TableName>(tables: T[]): TableLookup<T> {
         only(named.filter((t) => spell(t.schema ?? "") === spell(schema)));
       const { schema } = reference;
       if (schema) {
-        const unqualified = DEFAULT_SCHEMAS.has(schema.toLowerCase()) ? inSchema("") : undefined;
+        const unqualified = isDefaultSchema(schema) ? inSchema("") : undefined;
         return inSchema(schema) ?? unqualified;
       }
       return (

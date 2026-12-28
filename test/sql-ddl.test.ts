@@ -108,7 +108,9 @@ describe("parseSqlDdl", () => {
     `);
     expect(parsed.tables.map((t) => t.name).sort()).toEqual(["Order", "User"]);
     const order = parsed.tables.find((t) => t.name === "Order")!;
-    expect(order.foreignKeys).toEqual([{ columns: ["userId"], referencedTable: "User" }]);
+    expect(order.foreignKeys).toEqual([
+      { columns: ["userId"], referencedSchema: "public", referencedTable: "User" },
+    ]);
     expect(order.columns.find((c) => c.name === "userId")!.comment).toBe("buyer");
   });
 
@@ -160,7 +162,9 @@ describe("parseSqlDdl", () => {
     `);
     const order = parsed.tables.find((t) => t.name === "Order")!;
     // The quoted referenced name must survive masking (was blanked -> dropped edge).
-    expect(order.foreignKeys).toEqual([{ columns: ["userId"], referencedTable: "User" }]);
+    expect(order.foreignKeys).toEqual([
+      { columns: ["userId"], referencedSchema: "public", referencedTable: "User" },
+    ]);
   });
 
   it("reads pg_dump COMMENT ON TABLE/COLUMN statements", () => {
