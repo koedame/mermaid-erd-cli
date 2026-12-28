@@ -21,7 +21,8 @@ export function parseSqlDdl(sql: string): RawSchema {
   const { cleaned, masked, unclosed } = scan(sql);
   const tables = new Map<string, TableDefinition>();
 
-  const created = findCreateTables(cleaned, masked);
+  const schemaAt = currentSchemas(cleaned, masked);
+  const created = findCreateTables(cleaned, masked, schemaAt);
   for (const { reference, body, maskedBody, comment } of created) {
     const definition = parseTableBody(reference, body, maskedBody);
     definition.table.comment = comment;
@@ -29,8 +30,8 @@ export function parseSqlDdl(sql: string): RawSchema {
   }
 
   const findTable = definitionLookup([...tables.values()]);
-  const lostForeignKeys = applyAlterStatements(cleaned, masked, findTable);
-  applyComments(cleaned, masked, findTable);
+  const lostForeignKeys = applyAlterStatements(cleaned, masked, findTable, schemaAt);
+  applyComments(cleaned, masked, findTable, schemaAt);
 
   for (const definition of tables.values()) resolveKeys(definition, findTable);
 
@@ -47,6 +48,38 @@ export function parseSqlDdl(sql: string): RawSchema {
   }
 
   return { tables: [...tables.values()].map((d) => d.table), warnings };
+}
+
+type SchemaAt = (position: number) => string | undefined;
+
+const SCHEMA_SWITCH =
+  /(?<=^|;)\s*(?:USE\s+(`[^`]*`|\w+)\s*(?=;)|SET\s+(?:(?:SESSION|LOCAL)\s+)?search_path(?:\s*=|\s+TO\b)([^;]*))/dgi;
+
+function currentSchemas(cleaned: string, masked: string): SchemaAt {
+  const switches = [...masked.matchAll(SCHEMA_SWITCH)].map((match) => ({
+    position: match.index,
+    schema: match[1]
+      ? unwrapQuotes(sliceGroup(cleaned, match, 1))
+      : firstSearchPathSchema(sliceGroup(cleaned, match, 2)),
+  }));
+  return (position) => {
+    let low = 0;
+    let high = switches.length;
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      if (switches[middle].position < position) low = middle + 1;
+      else high = middle;
+    }
+    return switches[low - 1]?.schema;
+  };
+}
+
+function firstSearchPathSchema(list: string): string | undefined {
+  const first = list
+    .split(",")
+    .map((entry) => entry.trim().replace(/^['"]|['"]$/g, ""))
+    .find((entry) => entry !== "$user");
+  return first && !/^default$/i.test(first) ? first : undefined;
 }
 
 interface TableDefinition {
@@ -148,7 +181,12 @@ function dottedParts(ref: string): string[] {
 }
 
 /** Apply pg_dump-style `COMMENT ON TABLE/COLUMN ... IS '...'` statements. */
-function applyComments(cleaned: string, masked: string, findTable: FindDefinition): void {
+function applyComments(
+  cleaned: string,
+  masked: string,
+  findTable: FindDefinition,
+  schemaAt: SchemaAt,
+): void {
   const re = new RegExp(
     `\\bCOMMENT\\s+ON\\s+(TABLE|COLUMN)\\s+(${ID})\\s+IS\\s+E?('\\s*')`,
     "gidu",
@@ -158,12 +196,12 @@ function applyComments(cleaned: string, masked: string, findTable: FindDefinitio
     const parts = dottedParts(sliceGroup(cleaned, m, 2));
     const comment = literalValue(sliceGroup(cleaned, m, 3));
     if (m[1].toUpperCase() === "TABLE") {
-      const table = findTable(tableName(parts))?.table;
+      const table = findTable(tableName(parts), schemaAt(m.index))?.table;
       if (table) table.comment = comment;
       continue;
     }
     if (parts.length < 2) continue; // need at least table.column
-    const table = findTable(tableName(parts.slice(0, -1)))?.table;
+    const table = findTable(tableName(parts.slice(0, -1)), schemaAt(m.index))?.table;
     if (!table) continue;
     const findColumn = columnsOf.get(table) ?? columnLookup(table);
     columnsOf.set(table, findColumn);
@@ -400,7 +438,7 @@ interface CreatedTable {
   comment: string | null;
 }
 
-function findCreateTables(cleaned: string, masked: string): CreatedTable[] {
+function findCreateTables(cleaned: string, masked: string, schemaAt: SchemaAt): CreatedTable[] {
   const out: CreatedTable[] = [];
   // Match on `masked` so parens inside a literal/identifier can't be mistaken
   // for the table body; slice the real name and bodies from the same indices.
@@ -411,8 +449,9 @@ function findCreateTables(cleaned: string, masked: string): CreatedTable[] {
     if (closeParen === undefined) continue;
     TABLE_COMMENT.lastIndex = closeParen + 1;
     const comment = TABLE_COMMENT.exec(masked);
+    const { schema, name } = tableName(dottedParts(sliceGroup(cleaned, match, 1)));
     out.push({
-      reference: tableName(dottedParts(sliceGroup(cleaned, match, 1))),
+      reference: { schema: schema ?? schemaAt(match.index), name },
       body: cleaned.slice(openParen + 1, closeParen),
       maskedBody: masked.slice(openParen + 1, closeParen),
       comment: comment ? literalValue(sliceGroup(cleaned, comment, 1)) : null,
@@ -622,7 +661,12 @@ function parseColumnDefinition(item: string, maskedItem: string): ParsedColumn |
   };
 }
 
-function applyAlterStatements(cleaned: string, masked: string, findTable: FindDefinition): number {
+function applyAlterStatements(
+  cleaned: string,
+  masked: string,
+  findTable: FindDefinition,
+  schemaAt: SchemaAt,
+): number {
   const re = new RegExp(
     `\\bALTER\\s+TABLE\\s+(?:IF\\s+EXISTS\\s+)?(?:ONLY\\s+)?(${ID})(?=\\s)`,
     "gidu",
@@ -649,7 +693,8 @@ function applyAlterStatements(cleaned: string, masked: string, findTable: FindDe
     const maskedRest = masked.slice(start, statements[n + 1]?.index).split(";", 1)[0];
     const rest = cleaned.slice(start, start + maskedRest.length);
 
-    const target = findTable(reference) ?? { table: emptyTable(reference), primaryKey: [] };
+    const found = findTable(reference, schemaAt(match.index));
+    const target = found ?? { table: emptyTable(reference), primaryKey: [] };
     let adding = false;
     for (const [s, e] of topLevelSpans(maskedRest)) {
       const item = rest.slice(s, e).trim();
@@ -664,7 +709,7 @@ function applyAlterStatements(cleaned: string, masked: string, findTable: FindDe
       const column = /^COLUMN\s+(?:IF\s+NOT\s+EXISTS\s+)?/i.exec(maskedClause)?.[0].length;
       if (column) addColumn(target, clause.slice(column), maskedClause.slice(column));
     }
-    if (!findTable(reference)) lost += target.table.foreignKeys.length;
+    if (!found) lost += target.table.foreignKeys.length;
   });
   return lost;
 }

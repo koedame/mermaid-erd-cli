@@ -95,3 +95,93 @@ describe("parseSqlDdl with same-named tables of different schemas", () => {
     expect(lines).toEqual(["orders>audit.users"]);
   });
 });
+
+describe("parseSqlDdl on a file that switches the current schema", () => {
+  it("keeps the same-named tables of a mysqldump of two databases apart", () => {
+    expect(
+      draw(`
+        USE \`shop\`;
+        CREATE TABLE \`users\` (\`id\` int);
+        CREATE TABLE \`orders\` (\`user_id\` int, FOREIGN KEY (\`user_id\`) REFERENCES \`users\` (\`id\`));
+        ALTER TABLE \`users\` ADD PRIMARY KEY (\`id\`);
+        USE \`blog\`;
+        CREATE TABLE \`users\` (\`id\` int);
+        CREATE TABLE \`posts\` (\`user_id\` int REFERENCES \`users\` (\`id\`), \`buyer\` int REFERENCES \`shop\`.\`users\` (\`id\`));
+      `),
+    ).toEqual({
+      names: ["shop.users", "orders", "blog.users", "posts"],
+      lines: ["orders>shop.users", "posts>blog.users", "posts>shop.users"],
+      warnings: [],
+    });
+  });
+
+  it("applies the unqualified statements of an older pg_dump to the schema of its search_path", () => {
+    const sql = `
+      SET search_path = auth, pg_catalog;
+      CREATE TABLE users (id int);
+      SET search_path = public, pg_catalog;
+      CREATE TABLE users (id int);
+      CREATE TABLE posts (user_id int, login_id int);
+      SET search_path = auth, pg_catalog;
+      ALTER TABLE ONLY users ADD CONSTRAINT p PRIMARY KEY (id);
+      COMMENT ON TABLE users IS 'logins';
+      SET search_path = public, pg_catalog;
+      ALTER TABLE ONLY posts
+        ADD CONSTRAINT a FOREIGN KEY (user_id) REFERENCES users(id),
+        ADD CONSTRAINT b FOREIGN KEY (login_id) REFERENCES auth.users(id);
+    `;
+    expect(columnsOf(sql).slice(0, 2)).toEqual([
+      ["auth", "users", "id*", "logins"],
+      ["public", "users", "id", ""],
+    ]);
+    expect(draw(sql).lines).toEqual(["posts>public.users", "posts>auth.users"]);
+  });
+
+  it.each([
+    "SET search_path TO app;",
+    'SET search_path = "$user", app, public;',
+    "SET LOCAL search_path TO 'app';",
+    "USE app;",
+  ])("finds a table by the current schema's name after %s", (statement) => {
+    const sql = `
+      ${statement}
+      CREATE TABLE users (id int);
+      CREATE TABLE posts (user_id int);
+      ALTER TABLE app.users ADD PRIMARY KEY (id);
+      ALTER TABLE app.posts ADD FOREIGN KEY (user_id) REFERENCES app.users(id);
+    `;
+    expect(columnsOf(sql).map(([schema, name, columns]) => [schema, name, columns])).toEqual([
+      ["app", "users", "id*"],
+      ["app", "posts", "user_id"],
+    ]);
+    expect(draw(sql)).toEqual({ names: ["users", "posts"], lines: ["posts>users"], warnings: [] });
+  });
+
+  it("reads SQLite's main database as the unnamed one", () => {
+    const sql = `
+      CREATE TABLE users (id int PRIMARY KEY);
+      ALTER TABLE main.users ADD COLUMN age int;
+    `;
+    expect(columnsOf(sql)).toEqual([["", "users", "id*,age", ""]]);
+  });
+
+  it("does not take the database named by a SQL Server USE for a schema", () => {
+    const sql = `USE [shop]
+GO
+CREATE TABLE users (id int PRIMARY KEY);
+CREATE TABLE posts (user_id int REFERENCES dbo.users(id));`;
+    expect(draw(sql)).toEqual({ names: ["users", "posts"], lines: ["posts>users"], warnings: [] });
+  });
+
+  it("parses one schema per tenant in linear time", () => {
+    const sql = Array.from(
+      { length: 16_000 },
+      (_, i) => `CREATE TABLE t${i}.users (id int);
+        ALTER TABLE t${i}.users ADD PRIMARY KEY (id);
+        COMMENT ON TABLE t${i}.users IS 'x';`,
+    ).join("\n");
+    const started = performance.now();
+    expect(parseSqlDdl(sql).tables).toHaveLength(16_000);
+    expect(performance.now() - started).toBeLessThan(5_000);
+  });
+});
