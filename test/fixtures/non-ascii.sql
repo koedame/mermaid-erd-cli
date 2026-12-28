@@ -3,7 +3,8 @@ CREATE TABLE "商品" (id bigint PRIMARY KEY, "価格" numeric(10,2) NOT NULL, "
 CREATE TABLE "注文" (
   id bigint PRIMARY KEY,
   "顧客id" bigint NOT NULL REFERENCES "顧客" (id),
-  "商品id" bigint NOT NULL REFERENCES "商品" (id)
+  "商品id" bigint NOT NULL REFERENCES "商品" (id),
+  "担当~1~id" bigint REFERENCES "顧客" (id)
 );
 CREATE TABLE "class" (id bigint PRIMARY KEY, "uk" text);
 CREATE TABLE user_logs (id bigint PRIMARY KEY);

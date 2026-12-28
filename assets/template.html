@@ -1273,7 +1273,7 @@
 
           filteredData.value.Relations.forEach(relation => {
             if (isShowRelationComment.value) {
-              lines.push(`    "${relation.LeftModelName}" ${relation.LeftValue}${relation.Line}${relation.RightValue} "${relation.RightModelName}" : "${relation.Comment}"`)
+              lines.push(`    "${relation.LeftModelName}" ${relation.LeftValue}${relation.Line}${relation.RightValue} "${relation.RightModelName}" : "${quotedComment(relation.Comment)}"`)
             } else {
               lines.push(`    "${relation.LeftModelName}" ${relation.LeftValue}${relation.Line}${relation.RightValue} "${relation.RightModelName}" : ""`)
             }
