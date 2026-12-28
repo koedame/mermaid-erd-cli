@@ -392,7 +392,7 @@ ALTER TABLE ONLY public.b
   it("読めない表・相手の無い外部キー・閉じない引用符があるとき、それぞれ警告を返すこと", () => {
     const warnings = (sql: string) => parseSqlDdl(sql).warnings;
     expect(warnings("CREATE TABLE a (id int); CREATE TABLE b AS SELECT 1;")).toHaveLength(1);
-    expect(warnings("CREATE TABLE a (x int REFERENCES gone(id));")).toHaveLength(1);
+    expect(warnings("ALTER TABLE gone ADD FOREIGN KEY (x) REFERENCES a(id);")).toHaveLength(1);
     expect(
       warnings("CREATE TABLE a (id int); SELECT 'oops; CREATE TABLE b (id int);"),
     ).toHaveLength(1);

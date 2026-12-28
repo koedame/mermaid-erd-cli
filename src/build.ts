@@ -1,3 +1,4 @@
+import { tableLookup } from "./table-lookup.js";
 import type {
   RawSchema,
   RawTable,
@@ -10,6 +11,7 @@ import type {
 export interface BuildOptions {
   /** Regex source strings; a table is dropped if any matches its name. */
   ignoreTables?: string[];
+  onWarning?: (message: string) => void;
 }
 
 function sanitizeType(type: string): string {
@@ -22,17 +24,32 @@ function sanitizeType(type: string): string {
   return attributeWord(word || "unknown");
 }
 
-function entityNames(tables: RawTable[]): Map<string, string> {
-  const safe = (name: string) => name.replace(/[^\p{L}\p{M}\p{N}_-]/gu, "_") || "_";
-  const taken = new Set(tables.map((t) => t.name).filter((name) => safe(name) === name));
-  const names = new Map<string, string>();
+function sharedNames(tables: RawTable[]): Set<string> {
+  const seen = new Set<string>();
+  const shared = new Set<string>();
   for (const { name } of tables) {
-    let id = safe(name);
-    if (id !== name) {
-      for (let n = 2; taken.has(id); n++) id = `${safe(name)}_${n}`;
-      taken.add(id);
+    if (seen.has(name)) shared.add(name);
+    seen.add(name);
+  }
+  return shared;
+}
+
+function entityNames(tables: RawTable[], shared: Set<string>): Map<RawTable, string> {
+  const safe = (name: string) => name.replace(/[^\p{L}\p{M}\p{N}_-]/gu, "_") || "_";
+  const entries = tables.map((table) => {
+    const qualifier = shared.has(table.name) ? table.schema : null;
+    const parts = qualifier ? [qualifier, table.name] : [table.name];
+    return { table, written: parts.join("."), id: parts.map(safe).join(".") };
+  });
+  const taken = new Set(entries.filter((e) => e.id === e.written).map((e) => e.id));
+  const names = new Map<RawTable, string>();
+  for (const { table, written, id } of entries) {
+    let unique = id;
+    if (id !== written) {
+      for (let n = 2; taken.has(unique); n++) unique = `${id}_${n}`;
+      taken.add(unique);
     }
-    names.set(name, id);
+    names.set(table, unique);
   }
   return names;
 }
@@ -79,23 +96,33 @@ export function buildSchemaData(schema: RawSchema, options: BuildOptions = {}): 
   const isIgnored = (name: string) => patterns.some((re) => re.test(name));
 
   const tables = schema.tables.filter((t) => !isIgnored(t.name));
-  const names = entityNames(tables);
+  const shared = sharedNames(tables);
+  const names = entityNames(tables, shared);
+  const displayName = (table: RawTable) =>
+    table.schema && shared.has(table.name) ? `${table.schema}.${table.name}` : table.name;
 
   const models: SchemaModel[] = tables.map((table) => ({
-    TableName: sanitizeText(table.name),
+    TableName: sanitizeText(displayName(table)),
     TableComment: sanitizeText(table.comment ?? ""),
-    ModelName: names.get(table.name) ?? table.name,
+    ModelName: names.get(table) ?? table.name,
     IsModelExist: true,
     Columns: buildColumns(table),
   }));
 
+  const findTable = tableLookup(schema.tables);
   const relations: SchemaRelation[] = [];
+  let outside = 0;
   for (const table of tables) {
     for (const fk of table.foreignKeys) {
       // Skip edges that would dangle: the referenced table was filtered out
       // (or never introspected), so the diagram would show an orphan node.
-      const referenced = names.get(fk.referencedTable);
-      const referencing = names.get(table.name);
+      const target = findTable(
+        { schema: fk.referencedSchema, name: fk.referencedTable },
+        table.schema,
+      );
+      if (!target) outside++;
+      const referenced = target && names.get(target);
+      const referencing = names.get(table);
       if (referenced === undefined || referencing === undefined) continue;
 
       const fkColumns = new Set(fk.columns);
@@ -111,9 +138,14 @@ export function buildSchemaData(schema: RawSchema, options: BuildOptions = {}): 
         Line: "--",
         RightModelName: referencing,
         RightValue: "o{",
-        Comment: sanitizeText(relationComment(table.name, fk.columns)),
+        Comment: sanitizeText(relationComment(displayName(table), fk.columns)),
       });
     }
+  }
+  if (outside > 0) {
+    options.onWarning?.(
+      `${outside} foreign key(s) refer to a table that was not read (another schema, or missing from the source); no line is drawn for them.`,
+    );
   }
 
   return { Models: models, Relations: relations };

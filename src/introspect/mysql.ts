@@ -3,6 +3,7 @@ import { requireDriver } from "./driver.js";
 
 const COLUMNS_SQL = `
   SELECT
+    t.TABLE_SCHEMA  AS table_schema,
     t.TABLE_NAME    AS table_name,
     t.TABLE_COMMENT AS table_comment,
     c.COLUMN_NAME   AS column_name,
@@ -22,6 +23,7 @@ const FK_SQL = `
     CONSTRAINT_NAME        AS constraint_name,
     TABLE_NAME             AS table_name,
     REFERENCED_TABLE_NAME  AS referenced_table,
+    REFERENCED_TABLE_SCHEMA AS referenced_schema,
     COLUMN_NAME            AS column_name
   FROM information_schema.KEY_COLUMN_USAGE
   WHERE TABLE_SCHEMA = ? AND REFERENCED_TABLE_NAME IS NOT NULL
@@ -72,6 +74,7 @@ export class MysqlIntrospector implements Introspector {
 }
 
 interface ColumnRow {
+  table_schema: string;
   table_name: string;
   table_comment: string | null;
   column_name: string;
@@ -85,6 +88,7 @@ interface FkRow {
   constraint_name: string;
   table_name: string;
   referenced_table: string;
+  referenced_schema: string;
   column_name: string;
 }
 
@@ -95,6 +99,7 @@ function assembleSchema(columns: ColumnRow[], fks: FkRow[]): RawSchema {
     let table = tables.get(row.table_name);
     if (!table) {
       table = {
+        schema: row.table_schema,
         name: row.table_name,
         comment: row.table_comment || null,
         columns: [],
@@ -121,6 +126,7 @@ function assembleSchema(columns: ColumnRow[], fks: FkRow[]): RawSchema {
       const fk: RawForeignKey = {
         columns: [row.column_name],
         referencedTable: row.referenced_table,
+        referencedSchema: row.referenced_schema,
       };
       fkByName.set(key, fk);
       tables.get(row.table_name)?.foreignKeys.push(fk);

@@ -108,6 +108,11 @@ function parse(argv: string[]): Options | "help" {
   };
 }
 
+function warn(message: string): void {
+  const printable = message.replace(/\p{Cc}/gu, (c) => `\\u{${c.charCodeAt(0).toString(16)}}`);
+  console.error(`warning: ${printable}`);
+}
+
 async function run(options: Options): Promise<void> {
   const ignoreTables = await resolveIgnoreTables(options);
 
@@ -117,8 +122,11 @@ async function run(options: Options): Promise<void> {
     pgSchema: options.pgSchema,
   });
   const raw = await introspector.introspect();
-  for (const warning of raw.warnings ?? []) console.error(`warning: ${warning}`);
-  const data = buildSchemaData(raw, { ignoreTables });
+  for (const warning of raw.warnings ?? []) warn(warning);
+  const data = buildSchemaData(raw, {
+    ignoreTables,
+    onWarning: warn,
+  });
   const summary = `${data.Models.length} tables, ${data.Relations.length} relations`;
   if (data.Models.length === 0) {
     console.error(

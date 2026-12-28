@@ -28,18 +28,18 @@ export function parseSqlDdl(sql: string): RawSchema {
   }
 
   const findTable = nameLookup(tables.entries());
-  let lostForeignKeys = applyAlterStatements(cleaned, masked, findTable);
+  const lostForeignKeys = applyAlterStatements(cleaned, masked, findTable);
   applyComments(cleaned, masked, findTable);
 
-  for (const definition of tables.values()) {
-    lostForeignKeys += resolveKeys(definition, findTable);
-  }
+  for (const definition of tables.values()) resolveKeys(definition, findTable);
 
   const warnings: string[] = [];
   const unread = (masked.match(CREATE_ANY_TABLE)?.length ?? 0) - created.length;
   if (unread > 0) warnings.push(`${unread} CREATE TABLE statement(s) could not be read.`);
   if (lostForeignKeys > 0) {
-    warnings.push(`${lostForeignKeys} foreign key(s) involve a table that is not in the file.`);
+    warnings.push(
+      `${lostForeignKeys} foreign key(s) are declared on a table that is not in the file.`,
+    );
   }
   if (unclosed) {
     warnings.push("a quote is never closed; everything after it was skipped.");
@@ -70,7 +70,7 @@ function columnLookup(table: RawTable): (name: string) => RawColumn | undefined 
 function resolveKeys(
   { table, primaryKey }: TableDefinition,
   findTable: (name: string) => TableDefinition | undefined,
-): number {
+): void {
   const findColumn = columnLookup(table);
   for (const name of primaryKey) {
     const column = findColumn(name);
@@ -83,7 +83,6 @@ function resolveKeys(
   // (or a separate ALTER) would otherwise emit duplicate edges. Dedupe by
   // (columns, referenced table).
   const seen = new Set<string>();
-  let lost = 0;
   table.foreignKeys = table.foreignKeys
     .map((fk) => ({
       columns: fk.columns.map((name) => findColumn(name)?.name ?? name),
@@ -93,10 +92,8 @@ function resolveKeys(
       const key = `${[...fk.columns].sort().join(",")}|${fk.referencedTable}`;
       if (seen.has(key)) return false;
       seen.add(key);
-      if (!findTable(fk.referencedTable)) lost++;
       return true;
     });
-  return lost;
 }
 
 /**

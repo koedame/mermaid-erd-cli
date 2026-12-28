@@ -31,6 +31,16 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `numeric(10,2)` is no longer shown as `numeric(102)`, nor `enum('a','b')` as `enum(ab)`.
   Quote characters are left out of type names, and other characters Mermaid cannot read
   are written as `_`.
+- Rails `schema.rb`: a composite `primary_key:`, `t.unique_constraint`,
+  `t.exclusion_constraint` and `id: { type: ... }` no longer add columns that do not
+  exist. A foreign key without `column:` now uses the column the table really has, so
+  references to `courses`, `purchases`, `people` and the like are marked. A comment with
+  an apostrophe is no longer cut off.
+- With `--db`, a reference to a table of another PostgreSQL schema or MySQL database no
+  longer draws a line to a table of the same name in the one being read. The number of
+  references left out is printed to stderr.
+- PostgreSQL partitioned tables are drawn once, as the parent with its foreign keys,
+  instead of one box per partition.
 - `--schema` with a SQL file now reads what mysqldump, Prisma, SQL Server, phpMyAdmin,
   and a `pg_dump` with data write. Quoted constraint names no longer turn into a
   `CONSTRAINT` column and hide the key, every `ADD` of one `ALTER TABLE` is read, and a
@@ -45,6 +55,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   on stderr says so.
 
 ### Changed
+
+- Partitions no longer appear in the diagram. A foreign key declared only on a
+  partition, or referring to one, is not drawn; these are counted in a warning.
 
 - When MySQL 8 refuses a login without TLS (`caching_sha2_password` needs the server's
   public key, which `mysql2` no longer fetches over a plain connection), the error now

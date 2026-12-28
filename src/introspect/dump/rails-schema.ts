@@ -1,4 +1,6 @@
 import type { Introspector, RawColumn, RawSchema, RawTable } from "../../types.js";
+import { pluralCandidates, singularCandidates } from "./inflections.js";
+import { parseRubyArguments, type RubyOptions, type RubyValue } from "./ruby-args.js";
 
 /**
  * Parses a Rails `db/schema.rb`. Handles `create_table` blocks (implicit `id`
@@ -15,38 +17,42 @@ export class RailsSchemaIntrospector implements Introspector {
   }
 }
 
-const STRING_OR_SYMBOL = `["']([^"']+)["']|:(\\w+)`;
-
-function firstArg(line: string): string | null {
-  const m = new RegExp(`\\(?\\s*(?:${STRING_OR_SYMBOL})`).exec(line);
-  return m ? (m[1] ?? m[2]) : null;
+interface DeclaredForeignKey {
+  from: string;
+  to: string;
+  options: RubyOptions;
 }
 
-function optionValue(line: string, key: string): string | null {
-  const m = new RegExp(`${key}:\\s*(?:["']([^"']+)["']|:(\\w+)|(\\w+))`).exec(line);
-  if (!m) return null;
-  return m[1] ?? m[2] ?? m[3];
+interface ReferenceForeignKey {
+  table: RawTable;
+  column: string;
+  association: string;
+  toTable: string | null;
 }
 
-function hasOption(line: string, key: string, value: string): boolean {
-  return new RegExp(`${key}:\\s*${value}\\b`).test(line);
+interface Declarations {
+  declared: DeclaredForeignKey[];
+  references: ReferenceForeignKey[];
+}
+
+function asString(value: RubyValue): string | null {
+  return typeof value === "string" && value !== "" ? value : null;
+}
+
+function asStrings(value: RubyValue): string[] {
+  const values = Array.isArray(value) ? value : [value];
+  return values.map(asString).filter((v) => v !== null);
 }
 
 export function parseRailsSchema(source: string): RawSchema {
   const lines = source.split("\n");
   const tables = new Map<string, RawTable>();
-  const fkSeen = new Set<string>();
+  const compositeKeys = new Map<RawTable, string[]>();
+  const found: Declarations = { declared: [], references: [] };
 
-  const addForeignKey = (
-    table: RawTable | undefined,
-    columns: string[],
-    referencedTable: string,
-  ) => {
-    if (!table) return;
-    const dedupKey = `${table.name}|${[...columns].sort().join(",")}`;
-    if (fkSeen.has(dedupKey)) return;
-    fkSeen.add(dedupKey);
-    table.foreignKeys.push({ columns, referencedTable });
+  const declare = (from: string, args: RubyValue[], options: RubyOptions) => {
+    const to = asString(args[0]);
+    if (to) found.declared.push({ from, to, options });
   };
 
   let current: RawTable | null = null;
@@ -54,22 +60,26 @@ export function parseRailsSchema(source: string): RawSchema {
   for (const rawLine of lines) {
     const line = rawLine.trim();
 
-    const createMatch = /^create_table\s+(.*?)\s+do\s*\|/.exec(line);
+    const createMatch = /^create_table\b(.*)\sdo\s*\|/.exec(line);
     if (createMatch) {
-      const header = createMatch[1];
-      const name = firstArg(header);
+      const { positional, options } = parseRubyArguments(createMatch[1]);
+      const name = asString(positional[0]);
       if (!name) continue;
-      current = { name, comment: optionValue(header, "comment"), columns: [], foreignKeys: [] };
+      current = { name, comment: asString(options.get("comment")), columns: [], foreignKeys: [] };
       tables.set(name, current);
-      if (!hasOption(header, "id", "false")) {
-        const pkName = optionValue(header, "primary_key") ?? "id";
-        const idType = optionValue(header, "id") ?? "bigint";
+
+      const id = options.get("id");
+      const primaryKey = options.get("primary_key");
+      if (Array.isArray(primaryKey)) {
+        compositeKeys.set(current, asStrings(primaryKey));
+      } else if (id !== false) {
+        const idOptions: RubyOptions = id instanceof Map ? id : new Map();
         current.columns.push({
-          name: pkName,
-          type: idType,
+          name: asString(primaryKey) ?? "id",
+          type: asString(id) ?? asString(idOptions.get("type")) ?? "bigint",
           nullable: false,
           primaryKey: true,
-          comment: null,
+          comment: asString(idOptions.get("comment")),
         });
       }
       continue;
@@ -81,49 +91,103 @@ export function parseRailsSchema(source: string): RawSchema {
     }
 
     if (current && line.startsWith("t.")) {
-      parseColumnLine(line, current, addForeignKey);
+      parseColumnLine(line, current, found, declare);
       continue;
     }
 
-    const fkMatch = /^add_foreign_key\s+(.*)$/.exec(line);
+    const fkMatch = /^add_foreign_key\b(.*)$/.exec(line);
     if (fkMatch) {
-      const args = fkMatch[1];
-      const names = [...args.matchAll(/["']([^"']+)["']/g)].map((m) => m[1]);
-      if (names.length < 2) continue;
-      const [fromTable, toTable] = names;
-      const column = optionValue(args, "column") ?? `${singularize(toTable)}_id`;
-      addForeignKey(tables.get(fromTable), [column], toTable);
+      const { positional, options } = parseRubyArguments(fkMatch[1]);
+      const from = asString(positional[0]);
+      if (from) declare(from, positional.slice(1), options);
     }
   }
 
-  // `t.references` without `to_table:` guesses the target by naive
-  // pluralization. If that guess isn't a real table but a singular/plural
-  // variant is, snap to it so the edge isn't silently dropped downstream.
-  const known = new Set(tables.keys());
-  for (const table of tables.values()) {
-    for (const fk of table.foreignKeys) {
-      if (known.has(fk.referencedTable)) continue;
-      const alt = [singularize(fk.referencedTable), pluralize(fk.referencedTable)].find((c) =>
-        known.has(c),
+  for (const [table, names] of compositeKeys) {
+    for (const column of table.columns) {
+      if (!names.includes(column.name)) continue;
+      column.primaryKey = true;
+      column.nullable = false;
+    }
+  }
+
+  return { tables: [...tables.values()], warnings: resolveForeignKeys(tables, found) };
+}
+
+function resolveForeignKeys(
+  tables: Map<string, RawTable>,
+  { declared, references }: Declarations,
+): string[] {
+  const warnings: string[] = [];
+  const seen = new Set<string>();
+  const add = (table: RawTable, columns: string[], referencedTable: string) => {
+    const key = `${table.name}|${[...columns].sort().join(",")}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    table.foreignKeys.push({ columns, referencedTable });
+  };
+
+  for (const { from, to, options } of declared) {
+    const table = tables.get(from);
+    if (!table) {
+      warnings.push(
+        `a foreign key from "${from}" to "${to}" is skipped: "${from}" is not in the file.`,
       );
-      if (alt) fk.referencedTable = alt;
+      continue;
     }
+    let columns = asStrings(options.get("column"));
+    if (columns.length === 0) {
+      columns = defaultColumns(table, to, options.get("primary_key"), warnings);
+    }
+    add(table, columns, to);
   }
 
-  return { tables: [...tables.values()] };
+  for (const { table, column, association, toTable } of references) {
+    const candidates = pluralCandidates(association);
+    add(table, [column], toTable ?? candidates.find((c) => tables.has(c)) ?? candidates[0]);
+  }
+
+  return warnings;
+}
+
+function defaultColumns(
+  table: RawTable,
+  referencedTable: string,
+  primaryKey: RubyValue,
+  warnings: string[],
+): string[] {
+  const unqualified = referencedTable.slice(referencedTable.lastIndexOf(".") + 1);
+  const stems = singularCandidates(unqualified);
+  const keys = Array.isArray(primaryKey) ? asStrings(primaryKey) : ["id"];
+  return keys.map((key) => {
+    const names = stems.map((stem) => `${stem}_${key}`);
+    const column = names.find((name) => table.columns.some((c) => c.name === name));
+    if (column) return column;
+    warnings.push(
+      `the foreign key from "${table.name}" to "${referencedTable}" matches no column (expected ${names[0]}).`,
+    );
+    return names[0];
+  });
 }
 
 function parseColumnLine(
   line: string,
   table: RawTable,
-  addForeignKey: (t: RawTable, cols: string[], ref: string) => void,
+  found: Declarations,
+  declare: (from: string, args: RubyValue[], options: RubyOptions) => void,
 ): void {
-  const typeMatch = /^t\.(\w+)\b\s*(.*)$/.exec(line);
+  const typeMatch = /^t\.(\w+)\b(.*)$/.exec(line);
   if (!typeMatch) return;
-  const type = typeMatch[1];
-  const rest = typeMatch[2];
+  let type = typeMatch[1];
 
-  if (type === "index" || type === "check_constraint") return;
+  if (type === "index" || type.endsWith("_constraint")) return;
+
+  const { positional, options } = parseRubyArguments(typeMatch[2]);
+
+  if (type === "foreign_key") {
+    declare(table.name, positional, options);
+    return;
+  }
 
   if (type === "timestamps") {
     for (const name of ["created_at", "updated_at"]) {
@@ -138,15 +202,17 @@ function parseColumnLine(
     return;
   }
 
-  const name = firstArg(rest);
+  const name = asString(positional[0]);
   if (!name) return;
-  const nullable = !hasOption(rest, "null", "false");
-  const comment = optionValue(rest, "comment");
+  if (type === "column") type = asString(positional[1]) ?? type;
+  const nullable = options.get("null") !== false;
+  const comment = asString(options.get("comment"));
 
   if (type === "references" || type === "belongs_to") {
-    const refType = optionValue(rest, "type") ?? "bigint";
+    const refType = asString(options.get("type")) ?? "bigint";
     table.columns.push({ name: `${name}_id`, type: refType, nullable, primaryKey: false, comment });
-    if (hasOption(rest, "polymorphic", "true")) {
+    const foreignKey = options.get("foreign_key");
+    if (options.get("polymorphic")) {
       table.columns.push({
         name: `${name}_type`,
         type: "string",
@@ -154,26 +220,13 @@ function parseColumnLine(
         primaryKey: false,
         comment: null,
       });
-    } else if (/foreign_key:\s*(true|\{)/.test(rest)) {
-      const referenced = optionValue(rest, "to_table") ?? pluralize(name);
-      addForeignKey(table, [`${name}_id`], referenced);
+    } else if (foreignKey) {
+      const toTable = foreignKey instanceof Map ? asString(foreignKey.get("to_table")) : null;
+      found.references.push({ table, column: `${name}_id`, association: name, toTable });
     }
     return;
   }
 
   const column: RawColumn = { name, type, nullable, primaryKey: false, comment };
   table.columns.push(column);
-}
-
-function pluralize(word: string): string {
-  if (/[^aeiou]y$/.test(word)) return word.replace(/y$/, "ies");
-  if (/(s|x|z|ch|sh)$/.test(word)) return `${word}es`;
-  return `${word}s`;
-}
-
-function singularize(word: string): string {
-  if (/ies$/.test(word)) return word.replace(/ies$/, "y");
-  if (/(ses|xes|zes|ches|shes)$/.test(word)) return word.replace(/es$/, "");
-  if (/s$/.test(word)) return word.replace(/s$/, "");
-  return word;
 }

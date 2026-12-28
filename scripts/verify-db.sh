@@ -8,13 +8,19 @@ PG=merd-verify-pg
 MY=merd-verify-mysql
 FAIL=0
 
+OUT="$(mktemp -d)"
 cleanup() { docker rm -f -v "$PG" "$MY" >/dev/null 2>&1 || true; }
-trap cleanup EXIT
+trap 'cleanup; rm -rf "$OUT"' EXIT
 cleanup
 
 check() { # <file> <pattern> <label>
   if [ ! -s "$1" ]; then echo "  MISSING: $3 (no output file $1)"; FAIL=1; return; fi
   if grep -qF "$2" "$1"; then echo "  ok: $3"; else echo "  MISSING: $3 ($2)"; FAIL=1; fi
+}
+
+check_absent() { # <file> <pattern> <label>
+  if [ ! -s "$1" ]; then echo "  MISSING: $3 (no output file $1)"; FAIL=1; return; fi
+  if grep -qF "$2" "$1"; then echo "  UNEXPECTED: $3 ($2)"; FAIL=1; else echo "  ok: $3"; fi
 }
 
 check_ignored() { # <file>
@@ -31,6 +37,18 @@ CREATE TABLE posts (id bigint primary key, user_id bigint not null references us
 CREATE TABLE tags (id bigint primary key, name varchar(100));
 CREATE TABLE post_tags (post_id bigint not null references posts(id), tag_id bigint not null references tags(id), primary key (post_id, tag_id));
 CREATE TABLE schema_migrations (version varchar(255) primary key);
+CREATE SCHEMA auth;
+CREATE TABLE auth.users (id bigint primary key);
+CREATE TABLE logins (id bigint primary key, user_id bigint not null references auth.users(id));
+CREATE TABLE events (id bigint, happened_on date not null, user_id bigint not null references users(id),
+  primary key (id, happened_on)) PARTITION BY RANGE (happened_on);
+CREATE TABLE events_2026 PARTITION OF events FOR VALUES FROM ('2026-01-01') TO ('2027-01-01');
+CREATE TABLE events_2027 PARTITION OF events FOR VALUES FROM ('2027-01-01') TO ('2028-01-01');
+ALTER TABLE events_2026 ADD FOREIGN KEY (user_id) REFERENCES teams(id);
+CREATE TABLE event_notes (id bigint primary key, event_id bigint not null, event_on date not null,
+  foreign key (event_id, event_on) references events(id, happened_on));
+CREATE TABLE event_flags (id bigint primary key, event_id bigint not null, event_on date not null,
+  foreign key (event_id, event_on) references events_2026(id, happened_on));
 "
 
 MY_SQL="
@@ -42,6 +60,11 @@ CREATE TABLE tags (id bigint primary key, name varchar(100));
 CREATE TABLE post_tags (post_id bigint not null, tag_id bigint not null, primary key (post_id, tag_id),
   foreign key (post_id) references posts(id), foreign key (tag_id) references tags(id));
 CREATE TABLE schema_migrations (version varchar(255) primary key);
+CREATE DATABASE authdb;
+CREATE TABLE authdb.users (id bigint primary key);
+CREATE TABLE logins (id bigint primary key, user_id bigint not null, foreign key (user_id) references authdb.users(id));
+CREATE TABLE events (id bigint, happened_on date not null, primary key (id, happened_on))
+  partition by range (year(happened_on)) (partition p2026 values less than (2027), partition p2027 values less than (2028));
 "
 
 echo "== PostgreSQL =="
@@ -49,9 +72,10 @@ docker run -d --name "$PG" -e POSTGRES_PASSWORD=pass -e POSTGRES_DB=appdb -p 554
 until docker exec "$PG" pg_isready -U postgres -d appdb >/dev/null 2>&1; do sleep 2; done
 sleep 2
 echo "$PG_SQL" | docker exec -i "$PG" psql -U postgres -d appdb >/dev/null
-PGMMD=/tmp/merd-pg/erd.mmd
-rm -f "$PGMMD"
-node dist/cli.js --db "postgres://postgres:pass@localhost:55432/appdb" --format mermaid --out "$PGMMD"
+PGMMD="$OUT/pg.mmd"
+PGERR="$OUT/pg.log"
+node dist/cli.js --db "postgres://postgres:pass@localhost:55432/appdb" --format mermaid --out "$PGMMD" 2>"$PGERR"
+cat "$PGERR" >&2
 check "$PGMMD" '"teams" ||--o{ "users" :' "mandatory FK teams->users"
 check "$PGMMD" '"users" |o--o{ "users" :' "optional self-ref users->users"
 check "$PGMMD" '"posts" ||--o{ "post_tags" :' "join table FK posts->post_tags"
@@ -59,6 +83,12 @@ check "$PGMMD" '"tags" ||--o{ "post_tags" :' "join table FK tags->post_tags"
 check "$PGMMD" '%% table comment: the teams' "table comment"
 check "$PGMMD" 'post_id PK' "composite PK column"
 check_ignored "$PGMMD"
+check "$PGMMD" '"users" ||--o{ "events" :' "FK users->partitioned parent"
+check "$PGMMD" '"events" ||--o{ "event_notes" :' "FK partitioned parent->event_notes"
+check_absent "$PGMMD" 'events_202' "partitions are not drawn"
+check_absent "$PGMMD" '"users" ||--o{ "logins"' "no line from public.users for a reference to auth.users"
+check "$PGERR" '1 foreign key(s) refer to a table that was not read' "warning for the reference outside the schema"
+check "$PGERR" '2 foreign key(s) declared on a partition, or referring to one' "warning for the FKs on and to a partition"
 
 echo "== MySQL =="
 docker run -d --name "$MY" -e MYSQL_ROOT_PASSWORD=pass -e MYSQL_DATABASE=appdb -p 33060:3306 mysql:8 >/dev/null
@@ -80,15 +110,20 @@ const mysql = require("mysql2/promise");
 })();
 '
 echo "$MY_SQL" | docker exec -i "$MY" mysql -uroot -ppass appdb 2>/dev/null
-MYMMD=/tmp/merd-my/erd.mmd
-rm -f "$MYMMD"
-node dist/cli.js --db "mysql://root:pass@localhost:33060/appdb?allowPublicKeyRetrieval=true" --format mermaid --out "$MYMMD"
+MYMMD="$OUT/my.mmd"
+MYERR="$OUT/my.log"
+node dist/cli.js --db "mysql://root:pass@localhost:33060/appdb?allowPublicKeyRetrieval=true" --format mermaid --out "$MYMMD" 2>"$MYERR"
+cat "$MYERR" >&2
 check "$MYMMD" '"teams" ||--o{ "users" :' "mandatory FK teams->users"
 check "$MYMMD" '"users" |o--o{ "users" :' "optional self-ref users->users"
 check "$MYMMD" '"posts" ||--o{ "post_tags" :' "join table FK posts->post_tags"
 check "$MYMMD" '%% table comment: the teams' "table comment"
 check "$MYMMD" 'post_id PK' "composite PK column"
 check_ignored "$MYMMD"
+check "$MYMMD" '"events" {' "partitioned table drawn once"
+check_absent "$MYMMD" 'p2026' "partitions are not drawn"
+check_absent "$MYMMD" '"users" ||--o{ "logins"' "no line from appdb.users for a reference to authdb.users"
+check "$MYERR" '1 foreign key(s) refer to a table that was not read' "warning for the reference outside the database"
 
 echo "================"
 if [ "$FAIL" -eq 0 ]; then echo "DB VERIFY PASS"; else echo "DB VERIFY FAIL"; fi
