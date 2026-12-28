@@ -18,6 +18,19 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   passing them on.
 - The downloaded SVG and PNG now carry the background the viewer shows. They were
   transparent, so the light grey relation lines nearly vanished on a white page.
+- Tables whose names differ only in characters outside `[A-Za-z0-9_]` (`顧客` and `商品`,
+  `user-logs` and `user_logs`) no longer merge into one box. Letters of any script are
+  kept, a `-` stays a `-`, and names that would still collide get a numeric suffix. A share
+  link made before does not select a table whose name changes this way.
+- A table named with a Mermaid keyword (`class`, `end`, `to`, ...) or a leading digit, and
+  a column named `pk`, `fk`, `uk` or with a leading digit, no longer break the whole
+  diagram. Entity names are now written in double quotes in the Mermaid output; such a
+  column gets a leading `_` and its real name in the comment.
+- A column comment with two or more `~` (`1~10, 20~30`) no longer breaks the whole
+  diagram. The Mermaid output writes them as `#126;`, which Mermaid draws as `~`.
+- `numeric(10,2)` is no longer shown as `numeric(102)`, nor `enum('a','b')` as `enum(ab)`.
+  Quote characters are left out of type names, and other characters Mermaid cannot read
+  are written as `_`.
 
 ### Changed
 

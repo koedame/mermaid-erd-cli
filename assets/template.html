@@ -1188,14 +1188,15 @@
         }
 
         const updateHash = () => {
-          location.hash = btoa(JSON.stringify({
+          const json = JSON.stringify({
             selectModels: selectModels.value,
             isPreviewRelations: isPreviewRelations.value,
             isShowRelationComment: isShowRelationComment.value,
             isShowKey: isShowKey.value,
             isShowComment: isShowComment.value,
             isHideColumns: isHideColumns.value,
-          }))
+          })
+          location.hash = btoa(json.replace(/[\u0080-\uffff]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`))
         }
 
         const onChange = (e) => {
@@ -1243,6 +1244,8 @@
         }
         const onCopyUrl = () => clipboardWrite(location.href, isCopiedUrl)
 
+        const quotedComment = (comment) => /~.*~/.test(comment) ? comment.replaceAll('~', '#126;') : comment
+
         const mermaidErd = Vue.computed(() => {
           const lines = []
           lines.push('erDiagram')
@@ -1256,11 +1259,11 @@
           filteredData.value.Models.forEach(model => {
             lines.push(`    %% table name: ${model.TableName}`)
             lines.push(`    %% table comment: ${model.TableComment}`)
-            lines.push(`    ${model.ModelName.replace(/:/g, '-')} {`)
+            lines.push(`    "${model.ModelName}" {`)
 
             if (!isHideColumns.value) {
               model.Columns.forEach(column => {
-                lines.push(`        ${column.type} ${column.name} ${isShowKey.value ? column.key : ''} ${isShowComment.value ? `"${column.comment || ''}"` : ''}`)
+                lines.push(`        ${column.type} ${column.name} ${isShowKey.value ? column.key : ''} ${isShowComment.value ? `"${quotedComment(column.comment || '')}"` : ''}`)
               })
             }
 
@@ -1270,9 +1273,9 @@
 
           filteredData.value.Relations.forEach(relation => {
             if (isShowRelationComment.value) {
-              lines.push(`    ${relation.LeftModelName.replace(/:/g, '-')} ${relation.LeftValue}${relation.Line}${relation.RightValue} ${relation.RightModelName.replace(/:/g, '-')} : "${relation.Comment}"`)
+              lines.push(`    "${relation.LeftModelName}" ${relation.LeftValue}${relation.Line}${relation.RightValue} "${relation.RightModelName}" : "${relation.Comment}"`)
             } else {
-              lines.push(`    ${relation.LeftModelName.replace(/:/g, '-')} ${relation.LeftValue}${relation.Line}${relation.RightValue} ${relation.RightModelName.replace(/:/g, '-')} : ""`)
+              lines.push(`    "${relation.LeftModelName}" ${relation.LeftValue}${relation.Line}${relation.RightValue} "${relation.RightModelName}" : ""`)
             }
           });
 
@@ -1338,6 +1341,7 @@
         // Track the in-flight render so a late-completing render can't
         // overwrite a more recent one when the user toggles options rapidly.
         let renderToken = 0
+        const TILDE_STAND_IN = '\uE000'
         const reRender = async () => {
           const myToken = ++renderToken
           const source = mermaidErd.value
@@ -1362,8 +1366,8 @@
 
           let svg
           try {
-            const result = await mermaid.render('mermaid-erd', source)
-            svg = result.svg
+            const result = await mermaid.render('mermaid-erd', source.replaceAll('#126;', TILDE_STAND_IN))
+            svg = result.svg.replaceAll(TILDE_STAND_IN, '~')
           } catch (err) {
             // Deliberately do NOT update lastRenderKey on failure — otherwise
             // the next attempt with the same selection would short-circuit

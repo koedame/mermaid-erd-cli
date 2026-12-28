@@ -31,9 +31,9 @@ describe("renderMermaid", () => {
   it("emits an erDiagram with entities and a relation edge", () => {
     const mmd = renderMermaid(data);
     expect(mmd.startsWith("erDiagram")).toBe(true);
-    expect(mmd).toContain("users {");
+    expect(mmd).toContain('"users" {');
     expect(mmd).toContain("bigint id PK");
-    expect(mmd).toContain('teams ||--o{ users : "team_id"');
+    expect(mmd).toContain('"teams" ||--o{ "users" : "team_id"');
   });
 });
 

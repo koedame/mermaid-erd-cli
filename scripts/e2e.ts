@@ -19,6 +19,8 @@ const outHtml = join(outDir, "index.html");
 const screenshot = join(root, "test", "tmp", "e2e-screenshot.png");
 const hostileSql = join(root, "test", "fixtures", "hostile.sql");
 const hostileHtml = join(outDir, "hostile.html");
+const nonAsciiSql = join(root, "test", "fixtures", "non-ascii.sql");
+const nonAsciiHtml = join(outDir, "non-ascii.html");
 const PAYLOAD = "</script><img src=x onerror=window.__x=1>";
 
 const EXPECTED_TABLES = ["post_tags", "posts", "tags", "teams", "users"];
@@ -99,6 +101,47 @@ async function checkHostileSchema(context: BrowserContext): Promise<void> {
     fail("hostile schema: a render-error banner is visible");
   }
   if (problems.length) fail(`hostile schema: ${problems.join("\n")}`);
+  await page.close();
+}
+
+async function checkNonAsciiSchema(context: BrowserContext): Promise<void> {
+  execFileSync(
+    "node",
+    [join(root, "dist", "cli.js"), "--schema", nonAsciiSql, "--out", nonAsciiHtml],
+    { stdio: "inherit" },
+  );
+  const page = await context.newPage();
+  page.on("pageerror", (e) => fail(`non-ASCII schema: pageerror: ${e.message}`));
+  await page.goto(pathToFileURL(nonAsciiHtml).href);
+
+  const tables = ["class", "user-logs", "user_logs", "商品", "注文", "顧客"];
+  const checkboxes = page.locator(".model-list input[type=checkbox]");
+  await checkboxes.first().waitFor({ timeout: 15_000 });
+  await page.getByText("Show Column Comment", { exact: false }).first().click();
+  for (let i = 0; i < (await checkboxes.count()); i++) await checkboxes.nth(i).click();
+  const drawn = () =>
+    page.waitForFunction(
+      (expected) => {
+        const svg = document.querySelector("#preview > svg");
+        const texts = [...(svg?.querySelectorAll("text") ?? [])].map((t) => t.textContent);
+        return expected.every((text) => texts.includes(text));
+      },
+      [...tables, "numeric(10,2)", "受付 1~10, 20~30"],
+      { timeout: 20_000 },
+    );
+  await drawn();
+  if (await page.locator('[role="alert"]').count()) {
+    fail("non-ASCII schema: a render-error banner is visible");
+  }
+
+  await page.reload();
+  await drawn();
+  const restored = await checkboxes.evaluateAll((boxes) =>
+    boxes.map((box) => box as HTMLInputElement).flatMap((b) => (b.checked ? [b.value] : [])),
+  );
+  if (restored.join() !== tables.join()) {
+    fail(`non-ASCII schema: the link restored ${restored.join()} instead of ${tables.join()}`);
+  }
   await page.close();
 }
 
@@ -219,7 +262,7 @@ async function checkExports(context: BrowserContext, page: Page): Promise<void> 
   const db = new Database(bigDb);
   const bigTables = ["alpha", "beta", "gamma", "delta", "epsilon", "zeta"];
   for (const table of bigTables) {
-    const columns = Array.from({ length: 450 }, (_, i) => `c${i}`.padEnd(450, "x") + " TEXT");
+    const columns = Array.from({ length: 450 }, (_, i) => `${`c${i}`.padEnd(450, "x")} TEXT`);
     db.exec(`CREATE TABLE ${table} (id INTEGER PRIMARY KEY, ${columns.join(", ")})`);
   }
   db.close();
@@ -472,10 +515,12 @@ async function main(): Promise<void> {
 
   await checkHostileSchema(context);
 
+  await checkNonAsciiSchema(context);
+
   await browser.close();
   rmSync(work, { recursive: true, force: true });
   console.log(
-    `E2E PASS: ${count} tables rendered, markdown copy + PNG export verified, no outside requests, hostile schema inert.`,
+    `E2E PASS: ${count} tables rendered, markdown copy + PNG export verified, no outside requests, hostile schema inert, non-ASCII schema drawn.`,
   );
   console.log(`Screenshot: ${screenshot}`);
 }

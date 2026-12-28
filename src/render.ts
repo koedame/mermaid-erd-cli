@@ -88,6 +88,10 @@ export function renderJson(data: SchemaData): string {
   return JSON.stringify(data, null, 2);
 }
 
+function quotedComment(comment: string): string {
+  return /~.*~/.test(comment) ? comment.replaceAll("~", "#126;") : comment;
+}
+
 /**
  * Build the raw `erDiagram` text for the whole schema, matching the layout the
  * front-end produces (so a copied diagram is identical to an exported one).
@@ -98,19 +102,18 @@ export function renderMermaid(data: SchemaData): string {
   for (const model of data.Models) {
     lines.push(`    %% table name: ${model.TableName}`);
     lines.push(`    %% table comment: ${model.TableComment}`);
-    lines.push(`    ${model.ModelName.replace(/:/g, "-")} {`);
+    lines.push(`    "${model.ModelName}" {`);
     for (const column of model.Columns) {
-      lines.push(`        ${column.type} ${column.name} ${column.key} "${column.comment || ""}"`);
+      const comment = quotedComment(column.comment || "");
+      lines.push(`        ${column.type} ${column.name} ${column.key} "${comment}"`);
     }
     lines.push("    }");
     lines.push("");
   }
 
   for (const relation of data.Relations) {
-    const left = relation.LeftModelName.replace(/:/g, "-");
-    const right = relation.RightModelName.replace(/:/g, "-");
     lines.push(
-      `    ${left} ${relation.LeftValue}${relation.Line}${relation.RightValue} ${right} : "${relation.Comment}"`,
+      `    "${relation.LeftModelName}" ${relation.LeftValue}${relation.Line}${relation.RightValue} "${relation.RightModelName}" : "${relation.Comment}"`,
     );
   }
 

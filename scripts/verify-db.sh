@@ -8,7 +8,7 @@ PG=merd-verify-pg
 MY=merd-verify-mysql
 FAIL=0
 
-cleanup() { docker rm -f "$PG" "$MY" >/dev/null 2>&1 || true; }
+cleanup() { docker rm -f -v "$PG" "$MY" >/dev/null 2>&1 || true; }
 trap cleanup EXIT
 cleanup
 
@@ -19,7 +19,7 @@ check() { # <file> <pattern> <label>
 
 check_ignored() { # <file>
   if [ ! -s "$1" ]; then echo "  MISSING: schema_migrations ignored (no output file $1)"; FAIL=1; return; fi
-  if grep -q 'schema_migrations {' "$1"; then echo "  LEAK: schema_migrations not ignored"; FAIL=1; else echo "  ok: schema_migrations ignored"; fi
+  if grep -q '"schema_migrations" {' "$1"; then echo "  LEAK: schema_migrations not ignored"; FAIL=1; else echo "  ok: schema_migrations ignored"; fi
 }
 
 PG_SQL="
@@ -52,10 +52,10 @@ echo "$PG_SQL" | docker exec -i "$PG" psql -U postgres -d appdb >/dev/null
 PGMMD=/tmp/merd-pg/erd.mmd
 rm -f "$PGMMD"
 node dist/cli.js --db "postgres://postgres:pass@localhost:55432/appdb" --format mermaid --out "$PGMMD"
-check "$PGMMD" 'teams ||--o{ users :' "mandatory FK teams->users"
-check "$PGMMD" 'users |o--o{ users :' "optional self-ref users->users"
-check "$PGMMD" 'posts ||--o{ post_tags :' "join table FK posts->post_tags"
-check "$PGMMD" 'tags ||--o{ post_tags :' "join table FK tags->post_tags"
+check "$PGMMD" '"teams" ||--o{ "users" :' "mandatory FK teams->users"
+check "$PGMMD" '"users" |o--o{ "users" :' "optional self-ref users->users"
+check "$PGMMD" '"posts" ||--o{ "post_tags" :' "join table FK posts->post_tags"
+check "$PGMMD" '"tags" ||--o{ "post_tags" :' "join table FK tags->post_tags"
 check "$PGMMD" '%% table comment: the teams' "table comment"
 check "$PGMMD" 'post_id PK' "composite PK column"
 check_ignored "$PGMMD"
@@ -83,9 +83,9 @@ echo "$MY_SQL" | docker exec -i "$MY" mysql -uroot -ppass appdb 2>/dev/null
 MYMMD=/tmp/merd-my/erd.mmd
 rm -f "$MYMMD"
 node dist/cli.js --db "mysql://root:pass@localhost:33060/appdb?allowPublicKeyRetrieval=true" --format mermaid --out "$MYMMD"
-check "$MYMMD" 'teams ||--o{ users :' "mandatory FK teams->users"
-check "$MYMMD" 'users |o--o{ users :' "optional self-ref users->users"
-check "$MYMMD" 'posts ||--o{ post_tags :' "join table FK posts->post_tags"
+check "$MYMMD" '"teams" ||--o{ "users" :' "mandatory FK teams->users"
+check "$MYMMD" '"users" |o--o{ "users" :' "optional self-ref users->users"
+check "$MYMMD" '"posts" ||--o{ "post_tags" :' "join table FK posts->post_tags"
 check "$MYMMD" '%% table comment: the teams' "table comment"
 check "$MYMMD" 'post_id PK' "composite PK column"
 check_ignored "$MYMMD"
