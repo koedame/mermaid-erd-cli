@@ -1,3 +1,4 @@
+import { isDefaultSchema, type TableName, tableLookup } from "../../table-lookup.js";
 import type { Introspector, RawColumn, RawForeignKey, RawSchema, RawTable } from "../../types.js";
 
 /**
@@ -20,16 +21,17 @@ export function parseSqlDdl(sql: string): RawSchema {
   const { cleaned, masked, unclosed } = scan(sql);
   const tables = new Map<string, TableDefinition>();
 
-  const created = findCreateTables(cleaned, masked);
-  for (const { name, body, maskedBody, comment } of created) {
-    const definition = parseTableBody(name, body, maskedBody);
+  const schemaAt = currentSchemas(sql, cleaned, masked);
+  const created = findCreateTables(cleaned, masked, schemaAt);
+  for (const { reference, body, maskedBody, comment } of created) {
+    const definition = parseTableBody(reference, body, maskedBody);
     definition.table.comment = comment;
-    tables.set(name, definition);
+    tables.set(tableKey(reference), definition);
   }
 
-  const findTable = nameLookup(tables.entries());
-  const lostForeignKeys = applyAlterStatements(cleaned, masked, findTable);
-  applyComments(cleaned, masked, findTable);
+  const findTable = definitionLookup([...tables.values()]);
+  const lostForeignKeys = applyAlterStatements(cleaned, masked, findTable, schemaAt);
+  applyComments(cleaned, masked, findTable, schemaAt);
 
   for (const definition of tables.values()) resolveKeys(definition, findTable);
 
@@ -48,9 +50,65 @@ export function parseSqlDdl(sql: string): RawSchema {
   return { tables: [...tables.values()].map((d) => d.table), warnings };
 }
 
+type SchemaAt = (position: number) => string | undefined;
+
+const SCHEMA_SWITCH =
+  /(?<=^|;)\s*(?:USE\s+(`[^`]*`|\w+)\s*(?=;)|SET\s+(?:(?:SESSION|LOCAL)\s+)?search_path(?:\s*=|\s+TO\b)([^;]*)|RESET\s+(?:search_path|ALL)\b)/dgi;
+const BATCH_SEPARATOR_LINE = /^GO[ \t]*\r?$/im;
+const LONGEST_SCHEMA_NAME = 128;
+
+function currentSchemas(sql: string, cleaned: string, masked: string): SchemaAt {
+  const useNamesDatabase = BATCH_SEPARATOR_LINE.test(sql);
+  const switches = [...masked.matchAll(SCHEMA_SWITCH)]
+    .filter((match) => !(match[1] && useNamesDatabase))
+    .map((match) => {
+      const named = match[1]
+        ? unwrapQuotes(sliceGroup(cleaned, match, 1))
+        : firstSearchPathSchema(sliceGroup(cleaned, match, 2));
+      const schema = named && named.length <= LONGEST_SCHEMA_NAME ? named : undefined;
+      return { position: match.index, schema };
+    });
+  return (position) => {
+    let low = 0;
+    let high = switches.length;
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      if (switches[middle].position < position) low = middle + 1;
+      else high = middle;
+    }
+    return switches[low - 1]?.schema;
+  };
+}
+
+function firstSearchPathSchema(list: string): string | undefined {
+  const first = list
+    .split(",")
+    .map((entry) => entry.trim().replace(/^['"]|['"]$/g, ""))
+    .find((entry) => entry !== "$user");
+  return first && !/^default$/i.test(first) ? first : undefined;
+}
+
 interface TableDefinition {
   table: RawTable;
   primaryKey: string[];
+}
+
+type FindDefinition = (
+  reference: TableName,
+  fromSchema?: string | null,
+) => TableDefinition | undefined;
+
+function tableKey({ schema, name }: TableName): string {
+  return JSON.stringify([schema && !isDefaultSchema(schema) ? schema : "", name]);
+}
+
+function definitionLookup(definitions: TableDefinition[]): FindDefinition {
+  const definitionOf = new Map(definitions.map((d) => [d.table, d]));
+  const findTable = tableLookup([...definitionOf.keys()]);
+  return (reference, fromSchema) => {
+    const table = findTable(reference, fromSchema);
+    return table && definitionOf.get(table);
+  };
 }
 
 function nameLookup<T>(entries: Iterable<[string, T]>): (name: string) => T | undefined {
@@ -67,10 +125,7 @@ function columnLookup(table: RawTable): (name: string) => RawColumn | undefined 
   return nameLookup(table.columns.map((c): [string, RawColumn] => [c.name, c]));
 }
 
-function resolveKeys(
-  { table, primaryKey }: TableDefinition,
-  findTable: (name: string) => TableDefinition | undefined,
-): void {
+function resolveKeys({ table, primaryKey }: TableDefinition, findTable: FindDefinition): void {
   const findColumn = columnLookup(table);
   for (const name of primaryKey) {
     const column = findColumn(name);
@@ -84,16 +139,25 @@ function resolveKeys(
   // (columns, referenced table).
   const seen = new Set<string>();
   table.foreignKeys = table.foreignKeys
-    .map((fk) => ({
-      columns: fk.columns.map((name) => findColumn(name)?.name ?? name),
-      referencedTable: findTable(fk.referencedTable)?.table.name ?? fk.referencedTable,
-    }))
-    .filter((fk) => {
-      const key = `${[...fk.columns].sort().join(",")}|${fk.referencedTable}`;
+    .map((fk) => {
+      const written = { schema: fk.referencedSchema, name: fk.referencedTable };
+      const target = findTable(written, table.schema)?.table ?? written;
+      const columns = fk.columns.map((name) => findColumn(name)?.name ?? name);
+      return {
+        key: JSON.stringify([[...columns].sort(), target.schema, target.name]),
+        foreignKey: {
+          columns,
+          referencedSchema: target.schema ?? written.schema,
+          referencedTable: target.name,
+        },
+      };
+    })
+    .filter(({ key }) => {
       if (seen.has(key)) return false;
       seen.add(key);
       return true;
-    });
+    })
+    .map(({ foreignKey }) => foreignKey);
 }
 
 /**
@@ -130,7 +194,8 @@ function dottedParts(ref: string): string[] {
 function applyComments(
   cleaned: string,
   masked: string,
-  findTable: (name: string) => TableDefinition | undefined,
+  findTable: FindDefinition,
+  schemaAt: SchemaAt,
 ): void {
   const re = new RegExp(
     `\\bCOMMENT\\s+ON\\s+(TABLE|COLUMN)\\s+(${ID})\\s+IS\\s+E?('\\s*')`,
@@ -141,12 +206,12 @@ function applyComments(
     const parts = dottedParts(sliceGroup(cleaned, m, 2));
     const comment = literalValue(sliceGroup(cleaned, m, 3));
     if (m[1].toUpperCase() === "TABLE") {
-      const table = findTable(parts[parts.length - 1])?.table;
+      const table = findTable(tableName(parts), schemaAt(m.index))?.table;
       if (table) table.comment = comment;
       continue;
     }
     if (parts.length < 2) continue; // need at least table.column
-    const table = findTable(parts[parts.length - 2])?.table;
+    const table = findTable(tableName(parts.slice(0, -1)), schemaAt(m.index))?.table;
     if (!table) continue;
     const findColumn = columnsOf.get(table) ?? columnLookup(table);
     columnsOf.set(table, findColumn);
@@ -338,6 +403,10 @@ function unwrapQuotes(segment: string): string {
   return s;
 }
 
+function tableName(parts: string[]): TableName {
+  return { schema: parts[parts.length - 2] || undefined, name: parts[parts.length - 1] ?? "" };
+}
+
 /** Resolve an identifier to its final segment, unquoted (`public."Order"` -> `Order`). */
 function unquote(identifier: string): string {
   const parts = dottedParts(identifier);
@@ -372,11 +441,15 @@ const CREATE_TABLE = new RegExp(
 
 const TABLE_COMMENT = /[^;(]*?\bCOMMENT(?:\s*=\s*|\s+)('\s*')/diy;
 
-function findCreateTables(
-  cleaned: string,
-  masked: string,
-): Array<{ name: string; body: string; maskedBody: string; comment: string | null }> {
-  const out: Array<{ name: string; body: string; maskedBody: string; comment: string | null }> = [];
+interface CreatedTable {
+  reference: TableName;
+  body: string;
+  maskedBody: string;
+  comment: string | null;
+}
+
+function findCreateTables(cleaned: string, masked: string, schemaAt: SchemaAt): CreatedTable[] {
+  const out: CreatedTable[] = [];
   // Match on `masked` so parens inside a literal/identifier can't be mistaken
   // for the table body; slice the real name and bodies from the same indices.
   const closeOf = matchingParens(masked);
@@ -386,8 +459,9 @@ function findCreateTables(
     if (closeParen === undefined) continue;
     TABLE_COMMENT.lastIndex = closeParen + 1;
     const comment = TABLE_COMMENT.exec(masked);
+    const { schema, name } = tableName(dottedParts(sliceGroup(cleaned, match, 1)));
     out.push({
-      name: unquote(sliceGroup(cleaned, match, 1)),
+      reference: { schema: schema ?? schemaAt(match.index), name },
       body: cleaned.slice(openParen + 1, closeParen),
       maskedBody: masked.slice(openParen + 1, closeParen),
       comment: comment ? literalValue(sliceGroup(cleaned, comment, 1)) : null,
@@ -478,8 +552,12 @@ const INDEX_DEFINITION = new RegExp(
   "iu",
 );
 
-function parseTableBody(name: string, body: string, maskedBody: string): TableDefinition {
-  const table: RawTable = { name, comment: null, columns: [], foreignKeys: [] };
+function emptyTable(reference: TableName): RawTable {
+  return { ...reference, comment: null, columns: [], foreignKeys: [] };
+}
+
+function parseTableBody(reference: TableName, body: string, maskedBody: string): TableDefinition {
+  const table = emptyTable(reference);
   const definition: TableDefinition = { table, primaryKey: [] };
 
   // Iterate spans computed from the masked body (literal commas are inert),
@@ -536,7 +614,12 @@ function parseTableForeignKey(clause: string, maskedClause: string): RawForeignK
   // "REFERENCES" can't be mistaken for the keyword; slice the real target name.
   const ref = new RegExp(`REFERENCES\\s+(${ID})`, "idu").exec(maskedClause);
   if (!cols.length || !ref) return null;
-  return { columns: cols, referencedTable: unquote(sliceGroup(clause, ref, 1)) };
+  return foreignKeyTo(cols, sliceGroup(clause, ref, 1));
+}
+
+function foreignKeyTo(columns: string[], identifier: string): RawForeignKey {
+  const { schema, name } = tableName(dottedParts(identifier));
+  return { columns, referencedSchema: schema, referencedTable: name };
 }
 
 interface ParsedColumn {
@@ -578,7 +661,7 @@ function parseColumnDefinition(item: string, maskedItem: string): ParsedColumn |
   // would yield whitespace.
   const refMatch = new RegExp(`\\bREFERENCES\\s+(${ID})`, "idu").exec(maskedRest);
   if (refMatch) {
-    foreignKey = { columns: [name], referencedTable: unquote(sliceGroup(rest, refMatch, 1)) };
+    foreignKey = foreignKeyTo([name], sliceGroup(rest, refMatch, 1));
   }
 
   return {
@@ -591,7 +674,8 @@ function parseColumnDefinition(item: string, maskedItem: string): ParsedColumn |
 function applyAlterStatements(
   cleaned: string,
   masked: string,
-  findTable: (name: string) => TableDefinition | undefined,
+  findTable: FindDefinition,
+  schemaAt: SchemaAt,
 ): number {
   const re = new RegExp(
     `\\bALTER\\s+TABLE\\s+(?:IF\\s+EXISTS\\s+)?(?:ONLY\\s+)?(${ID})(?=\\s)`,
@@ -614,15 +698,13 @@ function applyAlterStatements(
   };
   let lost = 0;
   statements.forEach((match, n) => {
-    const name = unquote(sliceGroup(cleaned, match, 1));
+    const reference = tableName(dottedParts(sliceGroup(cleaned, match, 1)));
     const start = match.index + match[0].length;
     const maskedRest = masked.slice(start, statements[n + 1]?.index).split(";", 1)[0];
     const rest = cleaned.slice(start, start + maskedRest.length);
 
-    const target = findTable(name) ?? {
-      table: { name, comment: null, columns: [], foreignKeys: [] },
-      primaryKey: [],
-    };
+    const found = findTable(reference, schemaAt(match.index));
+    const target = found ?? { table: emptyTable(reference), primaryKey: [] };
     let adding = false;
     for (const [s, e] of topLevelSpans(maskedRest)) {
       const item = rest.slice(s, e).trim();
@@ -637,7 +719,7 @@ function applyAlterStatements(
       const column = /^COLUMN\s+(?:IF\s+NOT\s+EXISTS\s+)?/i.exec(maskedClause)?.[0].length;
       if (column) addColumn(target, clause.slice(column), maskedClause.slice(column));
     }
-    if (!findTable(name)) lost += target.table.foreignKeys.length;
+    if (!found) lost += target.table.foreignKeys.length;
   });
   return lost;
 }
