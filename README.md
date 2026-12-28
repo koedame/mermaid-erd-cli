@@ -197,7 +197,7 @@ Issues and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for
 ## Acknowledgements
 
 The HTML viewer and the vendored front-end libraries are derived from
-[rails-mermaid_erd](https://github.com/koedame/rails-mermaid_erd) (MIT). This
+[rails-mermaid_erd](https://github.com/koedame/rails-mermaid_erd) (MIT, [LICENSE](./assets/LICENSE.rails-mermaid_erd)). This
 project keeps the same viewer and `SCHEMA_DATA` contract, replacing the
 Rails/ActiveRecord extraction with direct database introspection and schema-dump
 parsing. The bundled Mermaid and Vue builds and the stylesheet built with Tailwind CSS are

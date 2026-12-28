@@ -55,6 +55,12 @@ describe("localized READMEs", () => {
     }
   });
 
+  it("links the rails-mermaid_erd license from every README", () => {
+    for (const f of files) {
+      expect(read(f), f).toContain("(./assets/LICENSE.rails-mermaid_erd)");
+    }
+  });
+
   it("links the GitHub Pages live demo from every README", () => {
     for (const f of files) {
       expect(read(f), f).toContain("https://koedame.github.io/mermaid-erd-cli/");

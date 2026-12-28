@@ -12,6 +12,10 @@ describe("Dockerfile runtime stage", () => {
     expect(runtime).toMatch(/^COPY (--from=\S+ )?\S*LICENSE \/app\/LICENSE$/m);
   });
 
+  it("copies assets/, which holds the rails-mermaid_erd license, to /app/assets", () => {
+    expect(runtime).toMatch(/^COPY --from=build \/app\/assets \/app\/assets$/m);
+  });
+
   it("labels the image with its license and source", () => {
     expect(runtime).toContain('org.opencontainers.image.licenses="MIT"');
     expect(runtime).toContain(
