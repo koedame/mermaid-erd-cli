@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -8,6 +9,7 @@ import type { SchemaData } from "../src/types.js";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const vendor = join(root, "assets", "vendor");
+const viewerLicense = join(root, "assets", "LICENSE.rails-mermaid_erd");
 
 const data: SchemaData = { Models: [], Relations: [] };
 
@@ -45,6 +47,31 @@ describe("generated HTML", () => {
     expect(notices).toContain("Apache License");
     expect(notices).toContain(readFileSync(join(vendor, "LICENSES.md"), "utf8").trim());
     expect(notices).not.toMatch(/<\/?script/i);
+  });
+
+  it("carries the whole rails-mermaid_erd license, which the viewer comes from, in the comment at the top, when the HTML is generated", async () => {
+    const html = await renderHtml(data);
+    const notices = html.match(/^<!DOCTYPE html>\n<!--\n([\s\S]*?)\n-->\n/)?.[1] ?? "";
+    expect(notices).toContain("The viewer in this file comes from rails-mermaid_erd");
+    expect(notices).toContain("Copyright (c) 2022 肥溜め");
+    expect(notices).toContain(readFileSync(viewerLicense, "utf8").trim());
+  });
+});
+
+describe("the rails-mermaid_erd license file", () => {
+  it("is the LICENSE of rails-mermaid_erd byte for byte, when the file is checked", () => {
+    expect(sha256(viewerLicense)).toBe(
+      "ff86ad7ddd185d2dbf028b529e46d752314d4e4514eea7c7c12e6a48451f44d7",
+    );
+  });
+
+  it("is in the npm package, when the package is packed", () => {
+    const output = execFileSync("npm", ["pack", "--dry-run", "--json", "--ignore-scripts"], {
+      cwd: root,
+      encoding: "utf8",
+    });
+    const [packed] = Object.values<{ files: { path: string }[] }>(JSON.parse(output));
+    expect(packed?.files.map((file) => file.path)).toContain("assets/LICENSE.rails-mermaid_erd");
   });
 });
 
