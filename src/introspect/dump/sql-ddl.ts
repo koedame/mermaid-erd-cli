@@ -167,6 +167,7 @@ const QUOTE_CLOSE: Record<string, string> = { "'": "'", '"': '"', "`": "`", "[":
 
 const MYSQL_DUMP =
   /^-- (?:MySQL|MariaDB) dump|^-- phpMyAdmin|\)\s*ENGINE\s*=\s*(?:InnoDB|MyISAM|MEMORY|Aria)\b|^\)\s*DEFAULT\s+(?:CHARSET|CHARACTER\s+SET)\b/im;
+const PG_DUMP = /^-- PostgreSQL database (?:cluster )?dump/m;
 const BACKTICK_STATEMENT =
   /^[ \t]*(?:CREATE\s+TABLE|ALTER\s+TABLE|INSERT\s+INTO)\s+(?:IF\s+NOT\s+EXISTS\s+)?`/im;
 const MYSQL_ONLY_SYNTAX = /\bAUTO_INCREMENT\b|\p{L}\\'\p{L}/iu;
@@ -215,7 +216,8 @@ function dollarTagFinder(sql: string): (tag: string, from: number) => number {
 
 function scan(sql: string): ScannedSql {
   const mysql =
-    MYSQL_DUMP.test(sql) || (BACKTICK_STATEMENT.test(sql) && MYSQL_ONLY_SYNTAX.test(sql));
+    !PG_DUMP.test(sql) &&
+    (MYSQL_DUMP.test(sql) || (BACKTICK_STATEMENT.test(sql) && MYSQL_ONLY_SYNTAX.test(sql)));
   const findDollarTag = dollarTagFinder(sql);
   let doBlockTag: string | undefined;
   let noCommentEnd = false;

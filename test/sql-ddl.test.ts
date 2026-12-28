@@ -530,6 +530,25 @@ CREATE TABLE b (id int);`),
     });
   });
 
+  it("pg_dump の行データに MySQL の表の書き方と同じ値があるとき、PostgreSQL として読むこと", () => {
+    expect(
+      shape(`--
+-- PostgreSQL database dump
+--
+CREATE TABLE a (note text, sep text DEFAULT '\\'::text);
+COPY a (note) FROM stdin;
+(v8) ENGINE=InnoDB
+\\.
+CREATE TABLE b (id int);`),
+    ).toEqual({
+      tables: {
+        a: { columns: ["note", "sep"], pk: [], fk: [] },
+        b: { columns: ["id"], pk: [], fk: [] },
+      },
+      warnings: [],
+    });
+  });
+
   it("SQL Server の表の中に INDEX があるとき、列にしないこと", () => {
     expect(
       shape(
