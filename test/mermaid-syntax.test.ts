@@ -163,4 +163,20 @@ describe("出力した erDiagram を同梱の Mermaid で読む", () => {
     expect(source).toContain(`"${expected}"`);
     await expect(mermaid.parse(source)).resolves.toBeTruthy();
   });
+
+  it("線のラベルに入る列名に ~ が 2 つあるとき、列コメントと同じ書き方で出て構文エラーにならないこと", async () => {
+    const data = buildSchemaData({
+      tables: [table("p", []), table("c", [["a~1~id", "int"]], "p")],
+    });
+    const label = data.Relations[0].Comment;
+    expect(label).toBe("has_many: c, belongs_to: a~1~id");
+    data.Models[1].Columns[0].comment = label;
+    const source = renderMermaid(data);
+    const [asColumnComment, asRelationLabel] = [...source.matchAll(/"(has_many: [^"]*)"/g)].map(
+      (match) => match[1],
+    );
+    expect(asRelationLabel).toBe(asColumnComment);
+    expect(asRelationLabel).not.toContain("~");
+    await expect(mermaid.parse(source)).resolves.toBeTruthy();
+  });
 });

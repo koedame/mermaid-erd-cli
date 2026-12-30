@@ -113,7 +113,7 @@ export function renderMermaid(data: SchemaData): string {
 
   for (const relation of data.Relations) {
     lines.push(
-      `    "${relation.LeftModelName}" ${relation.LeftValue}${relation.Line}${relation.RightValue} "${relation.RightModelName}" : "${relation.Comment}"`,
+      `    "${relation.LeftModelName}" ${relation.LeftValue}${relation.Line}${relation.RightValue} "${relation.RightModelName}" : "${quotedComment(relation.Comment)}"`,
     );
   }
 

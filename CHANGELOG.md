@@ -28,6 +28,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   column gets a leading `_` and its real name in the comment.
 - A column comment with two or more `~` (`1~10, 20~30`) no longer breaks the whole
   diagram. The Mermaid output writes them as `#126;`, which Mermaid draws as `~`.
+- A relationship comment naming a table or column with two or more `~` no longer loses
+  characters in the viewer. It is written the same way as a column comment.
 - `numeric(10,2)` is no longer shown as `numeric(102)`, nor `enum('a','b')` as `enum(ab)`.
   Quote characters are left out of type names, and other characters Mermaid cannot read
   are written as `_`.

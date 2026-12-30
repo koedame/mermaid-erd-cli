@@ -118,13 +118,17 @@ async function checkNonAsciiSchema(context: BrowserContext): Promise<void> {
   const checkboxes = page.locator(".model-list input[type=checkbox]");
   await checkboxes.first().waitFor({ timeout: 15_000 });
   await page.getByText("Show Column Comment", { exact: false }).first().click();
+  await page.getByText("Show Relationship Comment", { exact: false }).first().click();
   for (let i = 0; i < (await checkboxes.count()); i++) await checkboxes.nth(i).click();
   const drawn = () =>
     page.waitForFunction(
       (expected) => {
         const svg = document.querySelector("#preview > svg");
         const texts = [...(svg?.querySelectorAll("text") ?? [])].map((t) => t.textContent);
-        return expected.every((text) => texts.includes(text));
+        const labelled = texts.some(
+          (text) => text?.includes("担当~1~id") && text.includes("has_many"),
+        );
+        return labelled && expected.every((text) => texts.includes(text));
       },
       [...tables, "numeric(10,2)", "受付 1~10, 20~30"],
       { timeout: 20_000 },
