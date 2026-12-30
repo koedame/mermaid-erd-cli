@@ -53,6 +53,19 @@ function seed(): void {
   db.close();
 }
 
+// Every click on a table redraws the diagram, so an SVG being attached does not
+// mean it is the final one. Wait until the drawing has all the given tables.
+async function waitForTables(page: Page, tables: string[]): Promise<void> {
+  await page.waitForFunction(
+    (expected) => {
+      const drawn = document.querySelector("#preview > svg")?.textContent ?? "";
+      return expected.every((table) => drawn.includes(table));
+    },
+    tables,
+    { timeout: 20_000 },
+  );
+}
+
 // Table/column names, comments and --title come from the user's database, so a
 // value that looks like markup must show up as text and never run or load.
 async function checkHostileSchema(context: BrowserContext): Promise<void> {
@@ -86,17 +99,14 @@ async function checkHostileSchema(context: BrowserContext): Promise<void> {
   await page.getByText("Show Column Comment", { exact: false }).first().click();
   await page.getByText("Show Relationship Comment", { exact: false }).first().click();
   for (let i = 0; i < count; i++) await checkboxes.nth(i).click();
-  const svg = page.locator("#preview > svg");
-  await svg.waitFor({ state: "attached", timeout: 20_000 });
+  // "posts" is the last one selected.
+  await waitForTables(page, ["posts"]);
 
   if ((await page.evaluate(() => (window as { __x?: number }).__x)) !== undefined) {
     fail("hostile schema: an injected onerror handler ran");
   }
   const injected = await page.locator("img[src=x]").count();
   if (injected) fail(`hostile schema: ${injected} injected <img> element(s) in the DOM`);
-  if (!((await svg.textContent()) ?? "").includes("posts")) {
-    fail("hostile schema: the diagram did not render");
-  }
   if (await page.locator('[role="alert"]').count()) {
     fail("hostile schema: a render-error banner is visible");
   }
@@ -277,7 +287,8 @@ async function checkExports(context: BrowserContext, page: Page): Promise<void> 
   const big = await context.newPage();
   big.on("pageerror", (e) => fail(`export: pageerror on the large diagram: ${e.message}`));
   const selection = Buffer.from(JSON.stringify({ selectModels: bigTables })).toString("base64");
-  await big.goto(`${pathToFileURL(bigHtml).href}#${selection}`);
+  // The page draws the large diagram while it loads, so loading takes as long.
+  await big.goto(`${pathToFileURL(bigHtml).href}#${selection}`, { timeout: 120_000 });
   await big.waitForFunction(
     (tables) => {
       const drawn = document.querySelector("#preview > svg")?.textContent ?? "";
@@ -474,15 +485,9 @@ async function main(): Promise<void> {
     fail(`expected ${EXPECTED_TABLES.length} table checkboxes, found ${count}`);
   }
 
-  // 2. Select every table and wait for Mermaid to render an SVG.
+  // 2. Select every table and wait for Mermaid to draw all of them.
   for (let i = 0; i < count; i++) await checkboxes.nth(i).click();
-  const svg = page.locator("#preview > svg");
-  await svg.waitFor({ state: "attached", timeout: 20_000 });
-
-  const svgText = (await svg.textContent()) ?? "";
-  for (const table of EXPECTED_TABLES) {
-    if (!svgText.includes(table)) fail(`rendered SVG is missing entity "${table}"`);
-  }
+  await waitForTables(page, EXPECTED_TABLES);
 
   // 3. Render error banner must not be showing.
   if (await page.locator('[role="alert"]').count()) {
