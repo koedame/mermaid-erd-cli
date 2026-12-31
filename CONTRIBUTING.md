@@ -110,6 +110,14 @@ publisher): GitHub Actions, repository `koedame/mermaid-erd-cli`, workflow
 `release.yml`, and allow `npm stage publish` only (leave direct `npm publish`
 off).
 
+Do this right before the first release that uses it (after step 1, just before
+pushing the tag), not ahead of time: a new trusted publisher entry expires unless
+its first successful publish happens
+[within 2 days](https://docs.npmjs.com/trusted-publishers/). The npm docs do not
+say whether staging alone counts, so finish the approval in step 3 within those
+2 days too. An expired entry cannot be used or edited; delete it and add a new
+one.
+
 1. Bump `version` in `package.json` and add a matching `CHANGELOG.md` entry;
    commit and push to `main`.
 2. Tag the commit: `git tag vX.Y.Z && git push origin vX.Y.Z`. The `Release`
