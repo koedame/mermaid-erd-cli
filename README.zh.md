@@ -155,12 +155,12 @@ docker run --rm -v "$PWD:/work" mermaid-erd-cli --schema schema.rb
 | `--schema <path>` | 模式转储(`.rb` 为 Rails schema,`.sql` 为 DDL) | — |
 | `--pg-schema <name>` | 要内省的 PostgreSQL 模式 | `public` |
 | `--format <html\|mermaid\|json>` | 输出格式(`mmd` 是 `mermaid` 的别名) | `html` |
-| `--out <path>` | 输出路径;`-` 表示标准输出 | `erd/index.html`(html);标准输出(mermaid/json) |
+| `--out <path>` | 输出路径;`-` 表示标准输出。如果该路径,或当前目录到该路径之间的某个目录是符号链接,则不跟随链接,直接报错退出 | `erd/index.html`(html);标准输出(mermaid/json) |
 | `--serve` | 渲染 HTML 并通过 HTTP 提供 | 关闭 |
 | `--port <number>` | `--serve` 监听的端口 | 随机 |
 | `--host <address>` | `--serve` 绑定的地址。`0.0.0.0` 会将完整架构暴露在所有网络接口上——仅在可信网络中使用 | `127.0.0.1` |
 | `--ignore-tables <patterns>` | 要排除的表的正则表达式(逗号分隔) | `^schema_migrations$,^ar_internal_metadata$` |
-| `--config <path>` | 配置文件路径 | `mermaid-erd.yml` |
+| `--config <path>` | 配置文件路径。指定的文件无法读取时报错退出 | `mermaid-erd.yml`(可以没有) |
 | `--title <name>` | HTML 查看器中显示的标题 | `Database` |
 
 也可以将忽略规则写入 `mermaid-erd.yml`:
@@ -171,6 +171,8 @@ ignore_tables:
   - "_old$"
 ```
 
+未指定 `--config` 时,如果当前目录下有 `mermaid-erd.yml` 就会读取它。这些模式是正则表达式,会原样执行,因此病态的模式可能让工具卡住。如果某个目录里的 `mermaid-erd.yml` 不可信,请不要在该目录中运行本工具。
+
 ## 开发
 
 ```bash
@@ -179,6 +181,10 @@ npm run build      # 将 TypeScript 编译到 dist/
 npm test           # 单元 + 集成测试(vitest)
 npm run e2e        # 对生成的查看器进行无头浏览器检查
 ```
+
+## 参与贡献
+
+欢迎提交 Issue 和 Pull Request。环境搭建方法、Pull Request 应包含的内容,以及贡献内容的授权方式(MIT,无需签署 CLA),请参阅 [CONTRIBUTING.md](CONTRIBUTING.md)。
 
 ## 致谢
 

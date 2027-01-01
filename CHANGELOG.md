@@ -8,6 +8,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- When the MySQL driver is missing, the error now says `npm install mysql2`. It named
+  `mysql2/promise`, an import path that is not a package, so following it did not
+  install the driver.
 - "Download PNG File" on a large diagram no longer saves an empty image without saying
   so. A canvas past the browser's limits draws nothing, so the PNG is now scaled down to
   fit (16384 px a side, 100 million pixels, proportions kept), and an export that still
@@ -41,8 +44,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - With `--db`, a reference to a table of another PostgreSQL schema or MySQL database no
   longer draws a line to a table of the same name in the one being read. The number of
   references left out is printed to stderr.
-- PostgreSQL partitioned tables are drawn once, as the parent with its foreign keys,
-  instead of one box per partition.
+- With `--db`, PostgreSQL partitioned tables are drawn once, as the parent with its
+  foreign keys, instead of one box per partition.
 - `--schema` with a SQL file keeps same-named tables of different schemas or databases
   (`auth.users` and `public.users`), including those told apart by `USE` or
   `SET search_path`. One used to replace the others, and lines led to the wrong table. A
@@ -63,8 +66,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
-- Partitions no longer appear in the diagram. A foreign key declared only on a
-  partition, or referring to one, is not drawn; these are counted in a warning.
+- With `--db`, partitions no longer appear in the diagram. A foreign key declared only
+  on a partition, or referring to one, is not drawn; these are counted in a warning.
 
 - When MySQL 8 refuses a login without TLS (`caching_sha2_password` needs the server's
   public key, which `mysql2` no longer fetches over a plain connection), the error now
