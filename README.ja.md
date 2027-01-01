@@ -159,12 +159,12 @@ docker run --rm -v "$PWD:/work" mermaid-erd-cli --schema schema.rb
 | `--schema <path>` | スキーマダンプ（`.rb` は Rails schema、`.sql` は DDL） | — |
 | `--pg-schema <name>` | 内省する PostgreSQL スキーマ | `public` |
 | `--format <html\|mermaid\|json>` | 出力フォーマット（`mmd` は `mermaid` のエイリアス） | `html` |
-| `--out <path>` | 出力先。`-` で標準出力 | `erd/index.html`（html）/ 標準出力（mermaid・json） |
+| `--out <path>` | 出力先。`-` で標準出力。出力先か、カレントディレクトリから出力先までのディレクトリがシンボリックリンクなら、辿らずに失敗する | `erd/index.html`（html）/ 標準出力（mermaid・json） |
 | `--serve` | HTML を生成し HTTP で配信 | off |
 | `--port <number>` | `--serve` で待ち受けるポート番号 | ランダム |
 | `--host <address>` | `--serve` でバインドするアドレス。`0.0.0.0` はすべてのネットワークインターフェースにスキーマ全体を公開します — 信頼できるネットワークでのみ使用してください | `127.0.0.1` |
 | `--ignore-tables <patterns>` | 除外するテーブルの正規表現（カンマ区切り） | `^schema_migrations$,^ar_internal_metadata$` |
-| `--config <path>` | 設定ファイルのパス | `mermaid-erd.yml` |
+| `--config <path>` | 設定ファイルのパス。指定したファイルが読めなければ失敗する | `mermaid-erd.yml`（無くてもよい） |
 | `--title <name>` | ビューアに表示するタイトル | `Database` |
 
 除外パターンは `mermaid-erd.yml` にも書けます:
@@ -175,6 +175,8 @@ ignore_tables:
   - "_old$"
 ```
 
+`--config` を指定しないときは、カレントディレクトリに `mermaid-erd.yml` があれば読みます。パターンは正規表現で、書かれたとおりに実行します。病的なパターンを書くとツールが固まることがあるので、中身を信頼できない `mermaid-erd.yml` があるディレクトリでは実行しないでください。
+
 ## 開発
 
 ```bash
@@ -183,6 +185,10 @@ npm run build      # TypeScript を dist/ にコンパイル
 npm test           # ユニット + 結合テスト（vitest）
 npm run e2e        # 生成したビューアのヘッドレスブラウザ検証
 ```
+
+## コントリビュート
+
+Issue と Pull Request を歓迎します。セットアップの方法、Pull Request に含めるもの、コントリビュートしたものに適用されるライセンス（MIT、CLA なし）は [CONTRIBUTING.md](CONTRIBUTING.md) を参照してください。
 
 ## 謝辞
 
